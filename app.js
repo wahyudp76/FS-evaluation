@@ -1,5 +1,9 @@
 // PG2 Irrigation Evaluation Dashboard - ZPAS637
 // Auto-sync to Google Sheets ID: 1mhXxr7cfdnS-A_gJ6E4aixGRSzINdGP94orr-2lL45o
+// v1.23.28 — Audit menyeluruh: (1) hilangkan Uncaught TypeError "Failed to fetch" saat offline
+//            (netPromise ditangani sebelum ditunggu), (2) tombol "Terapkan perbaikan" tetap
+//            terkunci saat daftar kosong (dulu aktif lagi setelah repairBusy(false)),
+//            (3) cache-bust index.html disamakan dengan versi aplikasi.
 // v1.23.16 — Operating Time eksak dari gviz JSON (koreksi pembulatan CSV)
 // v1.23.26 — Koreksi satuan: kolom "Air" = m³ (bukan liter). Debit air = m³/jam;
 //            "Ltr/jam" tetap khusus bahan bakar solar. Bukti: (Air/Luas)/Tebal = 9,92 ~ 10
@@ -6579,6 +6583,12 @@ async function loadData(opts = {}) {
     // Mulai unduhan dari jaringan lebih dulu, lalu baca cache secara paralel:
     // mana pun yang siap duluan langsung dipakai (tidak saling menunggu).
     const netPromise = fetchPayload();
+    // v1.23.28 — Cegah "Uncaught (in promise) TypeError: Failed to fetch" di konsol saat
+    // offline. Unduhan jaringan dimulai lebih dulu agar paralel dengan baca cache, tetapi
+    // baru ditunggu beberapa baris kemudian; bila gagal sebelum sempat ditunggu, promise
+    // itu dilaporkan sebagai unhandled rejection. catch() kosong menyenyapkan laporan itu
+    // tanpa mengubah nilai yang diterima `await netPromise` di bawah.
+    netPromise.catch(() => {});
     if (first) {
       try {
         const tCache = performance.now();
@@ -6718,6 +6728,7 @@ const REPAIR_TIPE = {
 
 let _repairBusy = false;
 let _repairKunciTerapkan = false;   // v1.23.24: build server terlalu lama -> tombol Terapkan dikunci
+let _repairJumlahSiap = 0;          // v1.23.28: jumlah sel siap tulis dari pratinjau terakhir
 let _repairHasil = null;   // hasil apply terakhir (untuk panel audit)
 
 /* ---------------------------------------------------------- */
@@ -7008,6 +7019,7 @@ async function mulaiRepair(opts) {
   if (_repairBusy) return;
   const body = document.getElementById('repairBody');
   _repairKunciTerapkan = false;
+  _repairJumlahSiap = 0;                 // v1.23.28: reset tiap pemeriksaan baru
   repairBusy(true);
   document.getElementById('repairApply').disabled = true;
   document.getElementById('repairRetry').classList.add('hidden');
@@ -7086,6 +7098,11 @@ function tampilkanPratinjauRepair(data) {
       </div>`, 'ok');
     if (body) body.innerHTML = daftarDilewatiHtml(skipped);
     btn.disabled = true;
+    // v1.23.28 — Kunci tetap berlaku setelah `repairBusy(false)` di blok finally
+    // `mulaiRepair()`. Sebelumnya tombol aktif lagi dengan label "Terapkan perbaikan"
+    // padahal daftar kosong; penekanannya mengirim POST tulis ke spreadsheet tanpa
+    // apa pun yang perlu ditulis.
+    _repairKunciTerapkan = true;
     if (txt) txt.textContent = 'Tidak ada yang bisa diperbaiki';
     refreshIcons();
     return;
@@ -7108,6 +7125,7 @@ function tampilkanPratinjauRepair(data) {
 
   if (body) body.innerHTML = daftarRepairHtml(items, skipped);
   btn.disabled = false;
+  _repairJumlahSiap = items.length;      // v1.23.28
   if (txt) txt.textContent = `Terapkan ${formatInt(items.length)} perbaikan`;
   refreshIcons();
 }
@@ -7253,6 +7271,9 @@ function daftarDilewatiHtml(skipped) {
 /** Langkah 2: terapkan perbaikan, verifikasi, lalu sinkronkan dashboard. */
 async function terapkanRepair() {
   if (_repairBusy) return;
+  // v1.23.28 — jaring pengaman: jangan pernah mengirim aksi tulis bila tidak ada sel
+  // yang lolos pratinjau (mis. tombol lama yang masih aktif sebelum kunci terpasang).
+  if (_repairKunciTerapkan || !_repairJumlahSiap) return;
   const body = document.getElementById('repairBody');
   const btn = document.getElementById('repairApply');
   const txt = document.getElementById('repairApplyText');
@@ -7273,8 +7294,11 @@ async function terapkanRepair() {
     hasil = await panggilRepair('apply');
   } catch (err) {
     tampilkanRepairGagal(err);
+    _repairKunciTerapkan = true;      // v1.23.28: cegah kiriman ganda; "Periksa ulang" tetap tersedia
     repairBusy(false);
-    if (txt) txt.textContent = 'Terapkan perbaikan';
+    const retryBtns = document.getElementById('repairRetry');
+    if (retryBtns) retryBtns.classList.remove('hidden');
+    if (txt) txt.textContent = 'Periksa ulang dulu';
     return;
   }
 
@@ -7368,6 +7392,10 @@ async function terapkanRepair() {
   if (txt) txt.textContent = 'Selesai';
   const retry = document.getElementById('repairRetry');
   if (retry) retry.classList.remove('hidden');
+  // v1.23.28 — kunci tombol sebelum repairBusy(false), kalau tidak tombol aktif lagi
+  // (kasus "Tidak ada sel yang ditulis") dan bisa dikirim ulang tanpa guna.
+  _repairKunciTerapkan = true;
+  _repairJumlahSiap = 0;
   repairBusy(false);
   renderDQBADGE();
 }
