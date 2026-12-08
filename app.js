@@ -1,6 +1,9 @@
 // PG2 Irrigation Evaluation Dashboard - ZPAS637
 // Auto-sync to Google Sheets ID: 1mhXxr7cfdnS-A_gJ6E4aixGRSzINdGP94orr-2lL45o
 // v1.23.16 — Operating Time eksak dari gviz JSON (koreksi pembulatan CSV)
+// v1.23.26 — Koreksi satuan: kolom "Air" = m³ (bukan liter). Debit air = m³/jam;
+//            "Ltr/jam" tetap khusus bahan bakar solar. Bukti: (Air/Luas)/Tebal = 9,92 ~ 10
+//            (1 mm air pada 1 Ha = 10 m³), sedangkan skala liter menghasilkan 1.000.000.
 // Updated: sheet ZPAS637 = 38 kolom A..AL (kolom bantu 'R ...' di A + 3 di ujung), parsing berbasis label
 const SPREADSHEET_ID = '1mhXxr7cfdnS-A_gJ6E4aixGRSzINdGP94orr-2lL45o';
 const SHEET_NAME = 'ZPAS637';
@@ -54,9 +57,10 @@ let granularity = 'daily';
 let waktuMode = 'avgAkt';
 let waktuMetric = 'operating';
 const WAKTU_MODES = {
-  avgAkt: { id:'avgAkt', label:'Rata-rata / Aktivitas', satJam:'jam/aktivitas', satAir:'L/aktivitas', satPendek:'jam/akt',  nilai:g => g.count || 1 },
-  avgHari:{ id:'avgHari',label:'Rata-rata / Hari',      satJam:'jam/hari',      satAir:'L/hari',      satPendek:'jam/hari', nilai:g => g.hari || 1 },
-  total:  { id:'total',  label:'Total',                 satJam:'jam',           satAir:'L',           satPendek:'jam',      nilai:()=>1 }
+  // v1.23.26: kolom "Air" pada sheet ZPAS637 bersatuan m³ (bukan liter) — lihat catatan satuan di getWilayahStatsRaw().
+  avgAkt: { id:'avgAkt', label:'Rata-rata / Aktivitas', satJam:'jam/aktivitas', satAir:'m³/aktivitas', satPendek:'jam/akt',  nilai:g => g.count || 1 },
+  avgHari:{ id:'avgHari',label:'Rata-rata / Hari',      satJam:'jam/hari',      satAir:'m³/hari',      satPendek:'jam/hari', nilai:g => g.hari || 1 },
+  total:  { id:'total',  label:'Total',                 satJam:'jam',           satAir:'m³',           satPendek:'jam',      nilai:()=>1 }
 };
 const modeWaktu = () => WAKTU_MODES[waktuMode] || WAKTU_MODES.avgAkt;
 // Mode tampilan biaya pada tab "Analisa Biaya": total (bawaan), rata-rata per aktivitas, rata-rata per hari.
@@ -1708,6 +1712,14 @@ function getWilayahStatsRaw() {
       biayaUpah: g.biayaUpah,
       biayaAlat: g.biayaAlat,
       totalOperating: g.operatingTime,
+      // ===== AIR (kolom "Air" ZPAS637 bersatuan m³, BUKAN liter) =====
+      // Debit air = total air (m³) ÷ total jam operasi (jam) -> m³/jam (rasio total:total).
+      // Membedakan dari "Ltr/jam" yang KHUSUS bahan bakar solar (mesin diesel).
+      airPerJam: g.operatingTime ? g.air / g.operatingTime : 0,
+      // Intensitas air per hektar: m³/Ha (dulu salah dilabeli "L/Ha air").
+      airPerHa: g.luasSiram ? g.air / g.luasSiram : 0,
+      // Air per luas siram operasional — padanan "L/Ha" tetapi dalam m³.
+      m3PerHa: g.luasSiram ? g.air / g.luasSiram : 0,
       // perhitungan rasio biaya (bukan rata-rata baris, agar lebih akurat)
       rpPerHa: g.luasSiram ? g.biayaTotal / g.luasSiram : 0,
       rpPerJam: g.operatingTime ? g.biayaTotal / g.operatingTime : 0,
@@ -1736,6 +1748,8 @@ function getWilayahStatsRaw() {
     if (wilayahSort==='avgRpPerHa') return a.rpPerHa - b.rpPerHa; // lower is better (rasio total:total)
     if (wilayahSort==='totalKwh') return b.totalKwh - a.totalKwh;
     if (wilayahSort==='kwhPerJam') return b.kwhPerJam - a.kwhPerJam;
+    if (wilayahSort==='airPerJam') return b.airPerJam - a.airPerJam;   // v1.23.26: debit air m³/jam
+    if (wilayahSort==='airPerHa') return b.airPerHa - a.airPerHa;      // v1.23.26: intensitas air m³/Ha
     return b.totalLuas - a.totalLuas;
   });
   return stats;
@@ -1806,7 +1820,8 @@ function getWaktuWilayah() {
     const out = Object.keys(groups).map(w => {
       const g = groups[w], n = g.count || 1;
       g.avgAvail = g.avail / n; g.avgUtil = g.util / n;
-      g.literPerHa = g.luas ? g.air / g.luas : 0;
+      g.m3PerHa = g.luas ? g.air / g.luas : 0;             // v1.23.26: air (m³) ÷ luas siram -> m³/Ha
+      g.airPerJam = g.operating ? g.air / g.operating : 0; // v1.23.26: debit air m³/jam (bukan Ltr/jam solar)
       g.hari = g._hari ? g._hari.size : 0;
       delete g._hari;
       return g;
@@ -1836,7 +1851,8 @@ function getWaktuPerJenis() {
     const out = Object.keys(groups).map(k => {
       const g = groups[k], n = g.count || 1;
       g.avgAvail = g.avail / n; g.avgUtil = g.util / n;
-      g.literPerHa = g.luas ? g.air / g.luas : 0;
+      g.m3PerHa = g.luas ? g.air / g.luas : 0;             // v1.23.26: air (m³) ÷ luas siram -> m³/Ha
+      g.airPerJam = g.operating ? g.air / g.operating : 0; // v1.23.26: debit air m³/jam (bukan Ltr/jam solar)
       g.hari = g._hari ? g._hari.size : 0;
       delete g._hari;
       return g;
@@ -2621,14 +2637,14 @@ function renderWaktuEngineChart() {
   gambarBarEngine({
     canvasId: 'chartWaktuEngine', selectId: 'waktuEngineMetric', chipsId: 'waktuEngineChips', noteId: 'chartWaktuEngineNote',
     metrik: WAKTU_METRIC, bawaan: 'operating',
-    cepat: ['operating', 'util', 'avail', 'waiting', 'air', 'literPerHa'],
+    cepat: ['operating', 'util', 'avail', 'waiting', 'air', 'airPerJam', 'm3PerHa'],
     getKey: () => waktuEngineMetric,
     setKey: (k) => { waktuEngineMetric = k; },
     rows: getWaktuPerJenis,
-    bagi: (r, m) => (m.tipe === 'rasio' ? 1 : bagiWaktu(r)),
+    bagi: (r, m) => (m.tipe === 'rasio' || m.tipe === 'debit' ? 1 : bagiWaktu(r)),
     satuan: satuanMetrikWaktu,
     judul: (m, satuan) => m.label + ' (' + satuan + ')',
-    tick: (v, m) => (m.tipe === 'rasio' ? v + '%' : (m.tipe === 'air' ? formatInt(v) : formatNumber(v, 0))),
+    tick: (v, m) => (m.tipe === 'rasio' ? v + '%' : (m.tipe === 'debit' ? formatNumber(v, 2) : (m.tipe === 'air' ? formatInt(v) : formatNumber(v, 0)))),
     xtitle: (m, satuan) => satuan,
     tooltip: (d, m, satuan) => {
       const nilai = tulisMetrikWaktu(m, d.v, satuan);
@@ -2637,7 +2653,7 @@ function renderWaktuEngineChart() {
     note: (m, satuan, data) => {
       const atas = data[0], bawah = data[data.length - 1];
       const tulis = (d) => tulisMetrikWaktu(m, d.v, satuan);
-      const awalan = (m.tipe === 'rasio'
+      const awalan = ((m.tipe === 'rasio' || m.tipe === 'debit')
         ? 'Rasio per jenis engine (tidak mengikuti mode rata-rata/total). '
         : (waktuMode === 'total' ? 'Nilai = total per jenis engine. ' : `Nilai = rata-rata ${satuan} per jenis engine (dibagi data jenis engine itu sendiri). `));
       return awalan + (atas ? `Tertinggi: ${atas.r.nama} — ${tulis(atas)}` : '') + (bawah && bawah !== atas ? ` • Terendah: ${bawah.r.nama} — ${tulis(bawah)}.` : '.');
@@ -3032,7 +3048,7 @@ function renderWilayahDetail() {
   const tbody = $('#wilayahDetailBody');
   const miniCardsContainer = $('#wilayahMiniCards');
   if (!stats.length) {
-    if (tbody) tbody.innerHTML = '<tr><td colspan="15" class="px-4 py-8 text-center text-slate-400">Tidak ada data wilayah</td></tr>';
+    if (tbody) tbody.innerHTML = '<tr><td colspan="17" class="px-4 py-8 text-center text-slate-400">Tidak ada data wilayah</td></tr>';
     if (miniCardsContainer) miniCardsContainer.innerHTML = '';
     return;
   }
@@ -3050,6 +3066,8 @@ function renderWilayahDetail() {
           <div><span class="text-slate-400">Avg Solar</span><div class="font-semibold text-amber-700">${formatInt(s.avgSolar)} L</div></div>
           <div><span class="text-slate-400">Ha/Jam</span><div class="font-semibold text-emerald-700">${formatNumber(s.haPerJam,3)}</div></div>
           <div><span class="text-slate-400">Ltr/Ha</span><div class="font-semibold text-slate-900">${formatNumber(s.ltrPerHa,1)}</div></div>
+          <div><span class="text-slate-400">Debit Air</span><div class="font-semibold text-cyan-700">${formatNumber(s.airPerJam,2)} <span class="text-[9px] font-medium text-slate-400">m³/jam</span></div></div>
+          <div><span class="text-slate-400">Ltr/Jam (solar)</span><div class="font-semibold text-amber-700">${formatNumber(s.ltrPerJam,2)} <span class="text-[9px] font-medium text-slate-400">Ltr/jam</span></div></div>
           <div><span class="text-slate-400">Jam Op</span><div class="font-medium">${formatNumber(s.avgOperating,1)}h</div></div>
           <div><span class="text-slate-400">Util</span><div class="font-medium ${s.avgUtilization>=70?'text-emerald-600':'text-amber-600'}">${formatNumber(s.avgUtilization,1)}%</div></div>
         </div>
@@ -3077,7 +3095,9 @@ function renderWilayahDetail() {
           <td class="px-4 py-2.5 whitespace-nowrap text-right">${formatInt(s.avgSolar)}</td>
           <td class="px-4 py-2.5 whitespace-nowrap text-right font-bold text-emerald-700">${formatNumber(s.haPerJam,3)}</td>
           <td class="px-4 py-2.5 whitespace-nowrap text-right">${formatNumber(s.ltrPerHa,1)}</td>
-          <td class="px-4 py-2.5 whitespace-nowrap text-right">${formatNumber(s.ltrPerJam,1)}</td>
+          <td class="px-4 py-2.5 whitespace-nowrap text-right">${formatNumber(s.ltrPerJam,2)}</td>
+          <td class="px-4 py-2.5 whitespace-nowrap text-right font-semibold text-cyan-700">${formatNumber(s.airPerJam,2)}</td>
+          <td class="px-4 py-2.5 whitespace-nowrap text-right">${formatNumber(s.airPerHa,1)}</td>
           <td class="px-4 py-2.5 whitespace-nowrap text-right">${formatNumber(s.avgOperating,1)}</td>
           <td class="px-4 py-2.5 whitespace-nowrap text-right">${formatNumber(s.avgKecepatan,1)}</td>
           <td class="px-4 py-2.5 whitespace-nowrap text-right">${formatNumber(s.avgTebal,1)}</td>
@@ -3340,7 +3360,7 @@ function renderKPIs() {
   }
   const cards = [
     { label: 'Total Luas Siram', value: `${formatNumber(kpi.totalLuasSiram,2)} Ha`, sub: `${kpi.totalRecords} aktivitas (${kpi.dieselCount} diesel • ${kpi.speCount} SPE) • ${formatNumber(kpi.avgHaPerHari,2)} Ha/hari avg`, icon: 'map', color: 'emerald', trend: `${formatNumber(kpi.opsHaPerJam,3)} Ha/Jam` },
-    { label: 'Total Solar Terpakai', value: `${formatInt(kpi.totalSolar)} L`, sub: `${formatNumber(kpi.opsSolarPerJam,2)} L/jam • ${formatNumber(kpi.opsSolarPerHa,2)} L/Ha (mesin diesel)`, icon: 'fuel', color: 'amber', trend: `${formatNumber(kpi.totalAir,0)} L air` },
+    { label: 'Total Solar Terpakai', value: `${formatInt(kpi.totalSolar)} L`, sub: `${formatNumber(kpi.opsSolarPerJam,2)} L/jam • ${formatNumber(kpi.opsSolarPerHa,2)} L/Ha (mesin diesel)`, icon: 'fuel', color: 'amber', trend: `${formatNumber(kpi.totalAir,0)} m³ air` },
     { label: 'Jam Efektif Siram', value: `${formatNumber(kpi.avgOperating,2)} Jam`, sub: `Plan avg ${formatNumber(kpi.avgPlan,2)} Jam • Prepare ${formatNumber(kpi.avgPrepare,2)}`, icon: 'clock-3', color: 'blue', trend: `Util ${formatNumber(kpi.avgUtilization,1)}%` },
     { label: 'Efisiensi Operasional', value: `${formatNumber(kpi.opsHaPerJam,3)} Ha/Jam`, sub: `${formatNumber(kpi.avgHaPerHari,2)} Ha/Hari • Rp ${formatInt(kpi.rpPerHaOps)}/Ha`, icon: 'trending-up', color: 'violet', trend: `Avail ${formatNumber(kpi.avgAvailability,1)}%` },
   ];
@@ -3370,7 +3390,7 @@ function renderKPIs() {
     { label: 'Biaya Rp/Ha', value: `${formatInt(kpi.rpPerHaOps)}`, unit: `Rp/Ha • ${formatNumber(kpi.totalLuasSiram,0)} Ha`, icon: 'calculator' },
     { label: 'Solar Ltr/Ha', value: `${formatNumber(kpi.opsSolarPerHa,1)}`, unit: 'L/Ha (Diesel)', icon: 'droplet' },
     { label: 'Listrik Pompa SPE', value: `${formatInt(kpi.speKwh)}`, unit: `kWh • ${formatNumber(kpi.speKwhPerJam,2)} kWh/j`, icon: 'zap' },
-    { label: 'Air Terpakai', value: `${formatInt(kpi.totalAir)}`, unit: 'L', icon: 'waves' },
+    { label: 'Air Terpakai', value: `${formatInt(kpi.totalAir)}`, unit: 'm³', icon: 'waves' },
   ];
   secondary.innerHTML = secCards.map(c => `
     <div class="rounded-[16px] border border-slate-200/60 bg-white px-4 py-3 shadow-soft flex items-center justify-between">
@@ -3669,7 +3689,7 @@ const WAKTU_CARDS = [
   { k:'totOper',   label:'Tot. Oper. Time',icon:'timer',          color:'blue',    fmt:'jam', desc:'Total waktu operasional' },
   { k:'totalAvail',label:'Total Avail',    icon:'shield-check',   color:'emerald', fmt:'jam', desc:'Waktu tersedia' },
   { k:'totalTime', label:'Total Time',     icon:'clock',          color:'slate',   fmt:'jam', desc:'Total seluruh waktu' },
-  { k:'air',       label:'Air Terpakai',   icon:'droplets',       color:'sky',     fmt:'air', desc:'Volume air irigasi' }
+  { k:'air',       label:'Air Terpakai',   icon:'droplets',       color:'sky',     fmt:'air', desc:'Volume air (m³)' }
 ];
 function renderWaktuCards() {
   const host = $('#waktuCards');
@@ -3681,7 +3701,7 @@ function renderWaktuCards() {
   const nAkt = t.count || 1, nHari = t.hari || 1;
 
   // angka pendukung: selalu tampilkan total, per aktivitas, dan per hari sekaligus
-  const angka = (v, isAir, des) => (isAir ? formatInt(v) : formatNumber(v, des)) + (isAir ? ' L' : ' jam');
+  const angka = (v, isAir, des) => (isAir ? formatInt(v) : formatNumber(v, des)) + (isAir ? ' m³' : ' jam');
   const subUntuk = (total, isAir) => {
     const bagian = [];
     if (waktuMode !== 'total') bagian.push('total ' + angka(total, isAir, 1));
@@ -3737,7 +3757,8 @@ function renderWaktuWilayahTable() {
   ths.forEach(th => {
     const asli = th.dataset.label || th.textContent.trim();
     if (!th.dataset.label) th.dataset.label = asli.replace(/\s*\([^)]*\)$/, '');
-    th.textContent = th.dataset.label + ' (' + (th.dataset.unit === 'L' ? mode.satPendek.replace('jam', 'L') : mode.satPendek) + ')';
+    // v1.23.26: kolom Air memakai satuan m³ (bukan liter) -> ikut satAir (m³/aktivitas | m³/hari | m³)
+    th.textContent = th.dataset.label + ' (' + (th.dataset.unit === 'm3' ? mode.satAir : mode.satPendek) + ')';
   });
 
   tbody.innerHTML = rows.map(w => {
@@ -3760,7 +3781,7 @@ function renderWaktuWilayahTable() {
       <td class="px-3 py-2.5 text-right">${jam('totalAvail')}</td>
       <td class="px-3 py-2.5 text-right">${jam('totalTime')}</td>
       <td class="px-3 py-2.5 text-right font-medium text-sky-700">${w.air ? formatInt(w.air / f) : '0'}</td>
-      <td class="px-3 py-2.5 text-right">${formatNumber(w.literPerHa, 0)}</td>
+      <td class="px-3 py-2.5 text-right">${formatNumber(w.m3PerHa, 1)}</td>
       <td class="px-3 py-2.5 text-right">${formatNumber(w.avgAvail, 1)}%</td>
       <td class="px-3 py-2.5 text-right">${formatNumber(w.avgUtil, 1)}%</td>
     </tr>`;
@@ -3823,7 +3844,8 @@ const WAKTU_METRIC = {
   totalAvail: { label:'Total Avail',        k:'totalAvail', tipe:'jam',  fmt:'num1', ich:'shield-check', warna:'rgba(16,185,129,0.8)',   color:'#047857' },
   totalTime:  { label:'Total Time',         k:'totalTime',  tipe:'jam',  fmt:'num1', ich:'clock',        warna:'rgba(71,85,105,0.8)',    color:'#334155' },
   air:        { label:'Air Terpakai',       k:'air',        tipe:'air',  fmt:'int',  ich:'droplets',     warna:'rgba(14,165,233,0.85)',  color:'#0369a1' },
-  literPerHa: { label:'L/Ha (efisiensi)',   k:'literPerHa',tipe:'rasio',fmt:'num1', sat:'L/Ha', ich:'gauge', warna:'rgba(239,68,68,0.7)', color:'#b91c1c' },
+  airPerJam:  { label:'Debit Air',           k:'airPerJam', tipe:'debit',fmt:'num2', sat:'m³/jam', ich:'waves',  warna:'rgba(6,182,212,0.85)', color:'#0e7490' },
+  m3PerHa:    { label:'m³/Ha (efisiensi air)',k:'m3PerHa',  tipe:'rasio',fmt:'num1', sat:'m³/Ha', ich:'gauge',  warna:'rgba(14,165,233,0.7)', color:'#0369a1' },
   avail:      { label:'% Availability',     k:'avgAvail',  tipe:'rasio',fmt:'pct1', sat:'%',    ich:'check-circle', warna:'rgba(16,185,129,0.85)', color:'#047857' },
   util:       { label:'% Utilization',      k:'avgUtil',   tipe:'rasio',fmt:'pct1', sat:'%',    ich:'trending-up', warna:'rgba(15,23,42,0.75)', color:'#0f172a' }
 };
@@ -3831,13 +3853,15 @@ const WAKTU_METRIC = {
 function tulisMetrikWaktu(m, v, satuan) {
   if (m.tipe === 'jam') return formatNumber(v, m.fmt === 'num2' ? 2 : 1) + ' ' + satuan;
   if (m.tipe === 'air') return formatInt(v) + ' ' + satuan;
+  if (m.tipe === 'debit') return formatNumber(v, 2) + ' ' + satuan;
   return formatNumber(v, m.fmt === 'num2' ? 2 : 1) + ' ' + (m.sat || '%');
 }
-const WAKTU_METRIC_CEPAT = ['operating', 'waiting', 'air', 'totalAvail', 'util', 'literPerHa'];
+const WAKTU_METRIC_CEPAT = ['operating', 'waiting', 'air', 'airPerJam', 'totalAvail', 'util', 'm3PerHa'];
 
 function satuanMetrikWaktu(m) {
   if (m.tipe === 'jam')  return modeWaktu().satPendek;   // jam/akt | jam/hari | jam
-  if (m.tipe === 'air')  return modeWaktu().satAir.replace(/^L/, 'L'); // L/aktivitas | L/hari | L
+  if (m.tipe === 'air')  return modeWaktu().satAir;                     // m³/aktivitas | m³/hari | m³
+  if (m.tipe === 'debit') return 'm³/jam';                              // debit air: tidak ikut mode waktu
   return m.sat || '%';                                   // L/Ha atau %
 }
 
@@ -3847,7 +3871,7 @@ function renderWaktuWilayahChart() {
   const rows = getWaktuWilayah();
   if (!rows.length) { ensureChart('chartWaktuWilayah', { type:'bar', data:{ labels:[], datasets:[] }, options:{ responsive:true, maintainAspectRatio:false } }); return; }
   const m = WAKTU_METRIC[waktuMetric] || WAKTU_METRIC.operating;
-  const f = (w) => (m.tipe === 'rasio' ? 1 : bagiWaktu(w));
+  const f = (w) => (m.tipe === 'rasio' || m.tipe === 'debit' ? 1 : bagiWaktu(w));
   const nilai = (w) => (w[m.k] || 0) / f(w);
   const data = rows.map(w => ({ w, v: nilai(w) })).sort((a, b) => b.v - a.v);
   const satuan = satuanMetrikWaktu(m);
@@ -3924,7 +3948,7 @@ function renderWaktuWilayahChart() {
   const note = document.getElementById('chartWaktuWilayahNote');
   if (note) {
     const nilaiTertinggi = data[0];
-    note.textContent = (m.tipe === 'rasio'
+    note.textContent = ((m.tipe === 'rasio' || m.tipe === 'debit')
       ? `Rasio per wilayah (tidak mengikuti mode rata-rata/total). `
       : (waktuMode === 'total' ? `Nilai = total ${modeWaktu().satJam} per wilayah. `
         : `Nilai = rata-rata ${satuan} per wilayah (dibagi data wilayah itu sendiri). `)) +
@@ -4297,7 +4321,11 @@ const BAR_LABEL_FMT = {
   'signed2': v => (v > 0 ? '+' : '') + formatNumber(v, 2),
   'pct1': v => formatNumber(v, 1) + '%',   // v1.16.0: dulu hilang -> label % tampil tanpa satuan
   'kwh': v => formatInt(Math.round(v)) + ' kWh',
-  'kwh1': v => formatNumber(v, 1) + ' kWh'
+  'kwh1': v => formatNumber(v, 1) + ' kWh',
+  // v1.23.26: bedakan satuan — Ltr/jam = solar (liter), m³/jam = debit air
+  'lj':   v => formatNumber(v, 2) + ' Ltr/jam',
+  'm3j':  v => formatNumber(v, 2) + ' m³/jam',
+  'm3ha': v => formatNumber(v, 1) + ' m³/Ha'
 };
 
 let barLabelsRegistered = false;
@@ -4707,7 +4735,10 @@ function renderCharts(tab) {
     avgSolar:  { get:s=>s.avgSolar,       label:'Avg Solar / Aktivitas (L)',   color:'rgba(245,158,11,0.65)', fmt:'l' },
     haPerJam:  { get:s=>s.haPerJam,       label:'Ha/Jam (Produktivitas)',        color:'rgba(16,185,129,0.95)', fmt:'num3' },
     ltrPerHa:  { get:s=>s.ltrPerHa,       label:'Ltr/Ha (Efisiensi)',            color:'rgba(239,68,68,0.75)',  fmt:'num1' },
-    ltrPerJam: { get:s=>s.ltrPerJam,      label:'Ltr/Jam',                       color:'rgba(245,158,11,0.75)', fmt:'num1' },
+    ltrPerJam: { get:s=>s.ltrPerJam,      label:'Ltr/Jam (Solar)',               color:'rgba(245,158,11,0.75)', fmt:'lj' },
+    // v1.23.26: debit air (kolom Air = m³) — beda satuan dari Ltr/Jam milik solar
+    airPerJam: { get:s=>s.airPerJam,      label:'Debit Air (m³/Jam)',            color:'rgba(6,182,212,0.85)', fmt:'m3j' },
+    airPerHa:  { get:s=>s.airPerHa,       label:'Intensitas Air (m³/Ha)',         color:'rgba(14,165,233,0.75)', fmt:'m3ha' },
     operating: { get:s=>s.avgOperating,   label:'Avg Jam Operasi (Jam)',       color:'rgba(59,130,246,0.85)', fmt:'num1' },
     kecepatan: { get:s=>s.avgKecepatan,   label:'Avg Kecepatan (m/menit)',     color:'rgba(139,92,246,0.85)', fmt:'num1' },
     tebal:     { get:s=>s.avgTebal,       label:'Avg Tebal Siram (mm)',        color:'rgba(6,182,214,0.85)',  fmt:'num1' },
@@ -4726,6 +4757,9 @@ function renderCharts(tab) {
   const wm = WMETRIC[wilayahMetric] || WMETRIC.luas;
   const fmtVal = (v) => wm.fmt==='ha' ? formatNumber(v,2)+' Ha'
     : wm.fmt==='l' ? formatInt(v)+' L'
+    : wm.fmt==='lj' ? formatNumber(v,2)+' Ltr/jam'    // solar (liter)
+    : wm.fmt==='m3j' ? formatNumber(v,2)+' m³/jam'    // debit air (meter kubik)
+    : wm.fmt==='m3ha' ? formatNumber(v,1)+' m³/Ha'
     : wm.fmt==='kwh' ? formatInt(v)+' kWh'
     : wm.fmt==='rp' ? formatRupiah(v)
     : wm.fmt==='pct' ? formatNumber(v,1)+'%'
@@ -4745,7 +4779,7 @@ function renderCharts(tab) {
     },
     options:{
       responsive:true, maintainAspectRatio:false, indexAxis:'y',
-      layout:{ padding:{ right: wm.fmt==='rp' || wm.fmt==='l' ? 84 : 58 } },
+      layout:{ padding:{ right: wm.fmt==='rp' || wm.fmt==='l' ? 84 : (wm.fmt==='lj' || wm.fmt==='m3j' || wm.fmt==='m3ha' ? 96 : 58) } },
       plugins:{
         legend:{display:false},
         // angka langsung di ujung batang supaya terbaca tanpa hover
@@ -4929,7 +4963,7 @@ function renderCharts(tab) {
       data: {
         labels: wb.map(w=>w.label),
         datasets: [
-          { label:'Air Terpakai (m³' + sufAir + ')', data: wb.map(w=>(w.air/1000)/bagiAir(w)), borderColor:'#0ea5e9', backgroundColor:'rgba(14,165,233,0.12)', fill:true, tension:0.35, pointRadius:0, borderWidth:2, yAxisID:'y' },
+          { label:'Air Terpakai (m³' + sufAir + ')', data: wb.map(w=>w.air/bagiAir(w)), borderColor:'#0ea5e9', backgroundColor:'rgba(14,165,233,0.12)', fill:true, tension:0.35, pointRadius:0, borderWidth:2, yAxisID:'y' },
           { label:'Luas Siram (Ha' + sufAir + ')', data: wb.map(w=>w.luas/bagiAir(w)), borderColor:'#10b981', backgroundColor:'transparent', tension:0.35, pointRadius:0, borderWidth:2, yAxisID:'y1' },
           { label:'Solar (ribu L' + sufAir + ')', data: wb.map(w=>(w.solar/1000)/bagiAir(w)), borderColor:'#f59e0b', borderDash:[4,4], tension:0.35, pointRadius:0, borderWidth:1.5, yAxisID:'y1' }
         ]
@@ -5132,7 +5166,7 @@ const DETAIL_COLS = [
   { h:'Total Time',         s:'totalTime',     get:d=>d.totalTime,                   fmt:'n1',    align:'right' },
   { h:'% Availability',     s:'availability',  get:d=>d.availability,                fmt:'pct',   align:'right' },
   { h:'% Utilization',      s:'utilization',   get:d=>d.utilization,                 fmt:'util',  align:'right', sort:true },
-  { h:'Air',                s:'air',           get:d=>d.air,                         fmt:'i0',    align:'right', sort:true, cls:'text-sky-700' },
+  { h:'Air (m³)',           s:'air',           get:d=>d.air,                         fmt:'i0',    align:'right', sort:true, cls:'text-sky-700' },
   { h:'Solar L',            s:'solarTerpakai', get:d=>d.solarTerpakai,               fmt:'i0',    align:'right', sort:true, cls:'text-amber-700' },
   { h:'Biaya Solar',        s:'biayaSolar',    get:d=>d.biayaSolar,                  fmt:'rp',    align:'right' },
   { h:'Biaya Upah',         s:'biayaUpah',     get:d=>d.biayaUpah,                   fmt:'rp',    align:'right' },
