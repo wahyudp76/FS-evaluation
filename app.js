@@ -2470,6 +2470,7 @@ function renderBiayaPerformaChart() {
       plugins: {
         legend: { display: false },
         barLabels: { display: true, fmt: fmtLabel, color: m.color, maxBars: 45 },
+        avgLine: { fmt: fmtLabel, color: '#0f172a' },
         tooltip: {
           backgroundColor: '#0f172a', cornerRadius: 12,
           callbacks: {
@@ -2612,6 +2613,7 @@ function gambarBarEngine(cfg) {
       plugins: {
         legend: { display: false },
         barLabels: { display: true, fmt: fmtLabel, color: m.color || '#0f172a', maxBars: 45 },
+        avgLine: { fmt: fmtLabel, color: '#0f172a' },
         tooltip: {
           backgroundColor: '#0f172a', cornerRadius: 12,
           callbacks: { label: (ctx) => cfg.tooltip(data[ctx.dataIndex], m, satuan) }
@@ -2963,6 +2965,7 @@ function renderBiaya() {
         legend:{position:'bottom', labels:{usePointStyle:true,font:{size:10}}},
         // angka biaya ditulis ringkas (Rp 1,2 M / Rp 350 Rb) agar muat di atas batang
         barLabels:{ display:true, fmt:'rpshort', color:'#b45309' },
+        avgLine:{ fmt:'rpshort', color:'#b45309' },
         title:{ display: biayaMode !== 'total', text: 'Nilai dibagi sesuai mode ' + modeBiaya().label, font:{size:10}, color:'#94a3b8', padding:{bottom:4} },
         tooltip:{backgroundColor:'#0f172a',cornerRadius:12, callbacks:{ label: ctx=> `${ctx.dataset.label}: ${formatRupiah(ctx.raw)}` }}
       },
@@ -3896,6 +3899,7 @@ function renderWaktuWilayahChart() {
       plugins: {
         legend: { display: false },
         barLabels: { display: true, fmt: fmtLabel, color: m.color, maxBars: 45 },
+        avgLine: { fmt: fmtLabel, color: '#0f172a' },
         tooltip: {
           backgroundColor: '#0f172a', cornerRadius: 12,
           callbacks: {
@@ -4553,7 +4557,184 @@ const BAR_LABELS = {
       });
     });
     chart.$labelInfo = { tertulis: jumlahTertulis, kandidat: jumlahKandidat, batang: chart.$labelInfo.batang };
+    // v1.23.27: bagikan kotak label batang ke plugin garis rata-rata (hindari tumpang tindih).
+    if (!chart.$barLabelBoxes) chart.$barLabelBoxes = [];
+    chart.$barLabelBoxes = kotakTerpakai.slice();
     ctx.restore();
+  }
+};
+
+// ===== v1.23.27: GARIS RATA-RATA OTOMATIS pada SETIAP grafik batang =====
+// Berlaku untuk semua tab: chart batang tunggal, batang bertumpuk (stack), maupun
+// batang yang digabung dengan garis. Nilai rata-rata dihitung dari batang yang SEDANG
+// TAMPIL, sehingga otomatis mengikuti filter/kategori aktif di tiap tab.
+//  - Batang bertumpuk: yang dirata-rata adalah tinggi total tumpukan (bukan tiap komponen).
+//  - Dua sumbu nilai: satu garis per sumbu, memakai skala sumbu masing-masing.
+//  - Chart bisa mematikan lewat options.plugins.avgLine = { display:false }.
+const AVG_LINE_DEFAULT_COLOR = 'rgba(15,23,42,0.55)';
+
+// Kumpulkan kelompok batang -> nilai rata-ratanya (satu entri per sumbu/tumpukan).
+function kumpulkanGarisRata(chart) {
+  const horizontal = chart.options.indexAxis === 'y';
+  const dasar = chart.config.type;
+  const grup = new Map();
+  chart.data.datasets.forEach((ds, i) => {
+    const tipe = ds.type || dasar;
+    if (tipe !== 'bar') return;                 // garis/scatter/doughnut tidak dihitung
+    if (ds.avgLine === false) return;           // bisa dimatikan per dataset
+    if (chart.isDatasetVisible && !chart.isDatasetVisible(i)) return;
+    const meta = chart.getDatasetMeta(i);
+    if (!meta || meta.hidden) return;
+    const axisId = horizontal ? (ds.xAxisID || 'x') : (ds.yAxisID || 'y');
+    const kunci = axisId + '|' + (ds.stack || '');
+    let g = grup.get(kunci);
+    if (!g) { g = { axisId, nama: ds.label || '', jumlahSeri: 0, total: [] }; grup.set(kunci, g); }
+    g.jumlahSeri++;
+    const data = ds.data || [];
+    for (let j = 0; j < data.length; j++) {
+      const v = data[j];
+      if (typeof v !== 'number' || !isFinite(v)) continue;
+      g.total[j] = (g.total[j] || 0) + v;
+    }
+  });
+  const hasil = [];
+  grup.forEach(g => {
+    const nilai = g.total.filter(v => typeof v === 'number' && isFinite(v));
+    if (!nilai.length) return;
+    const rata = nilai.reduce((a, b) => a + b, 0) / nilai.length;
+    if (!isFinite(rata)) return;
+    // Nama kelompok: kalau bertumpuk (lebih dari satu seri) sebut "Total"
+    // Buang awalan "Avg " pada nama seri agar label tidak menjadi "Avg Avg Solar L".
+    const namaBersih = String(g.nama || '').replace(/^Avg\s+/i, '').trim();
+    hasil.push({ axisId: g.axisId, rata, jumlahSeri: g.jumlahSeri, nama: g.jumlahSeri > 1 ? 'Total' : namaBersih });
+  });
+  return hasil;
+}
+
+// Format angka garis rata-rata: ikuti format label batang chart tsb, kalau tidak ada pakai ringkas.
+function formatGarisRata(chart, axisId, cfg, v) {
+  if (cfg && typeof cfg.fmt === 'function') return cfg.fmt(v);
+  if (cfg && typeof cfg.fmt === 'string' && BAR_LABEL_FMT[cfg.fmt]) return BAR_LABEL_FMT[cfg.fmt](v);
+  const bl = chart.options.plugins && chart.options.plugins.barLabels;
+  if (bl) {
+    const kunci = (bl.fmtBySeries && bl.fmtBySeries[axisId]) || (typeof bl.fmt === 'string' ? bl.fmt : null);
+    if (kunci && BAR_LABEL_FMT[kunci]) return BAR_LABEL_FMT[kunci](v);
+  }
+  const a = Math.abs(v);
+  return a >= 100 ? formatInt(Math.round(v)) : (a >= 10 ? formatNumber(v, 1) : formatNumber(v, 2));
+}
+
+// Kotak yang sudah dipakai label batang pada render terakhir (dipakai agar label rata-rata
+// tidak menimpa angka batang). Diisi oleh plugin BAR_LABELS.
+function kenaLabelBatang(chart, x, y, w, h) {
+  const kotak = (chart && chart.$barLabelBoxes) || [];
+  return kotak.some(k => !(x + w < k.x0 || x > k.x1 || y + h < k.y0 || y > k.y1));
+}
+
+const BAR_AVG_LINE = {
+  id: 'barAvgLine',
+  afterDatasetsDraw(chart) {
+    const cfg = chart.$avgLine;
+    chart.$avgInfo = [];
+    if (cfg && cfg.display === false) return;
+    const area = chart.chartArea;
+    if (!area) return;
+    const daftar = kumpulkanGarisRata(chart);
+    if (!daftar.length) return;
+    const horizontal = chart.options.indexAxis === 'y';
+    const ctx = chart.ctx;
+    let tertulis = 0;
+    ctx.save();
+    daftar.forEach((d, idx) => {
+      const skala = chart.scales[d.axisId];
+      if (!skala) return;
+      const px = skala.getPixelForValue(d.rata);
+      if (!isFinite(px)) return;
+      const warna = (cfg && cfg.color) || AVG_LINE_DEFAULT_COLOR;
+
+      // --- garis putus-putus (dipotong di sekitar label batang agar angka tetap terbaca) ---
+      const kotakLabel = (chart.$barLabelBoxes || []);
+      ctx.save();
+      ctx.setLineDash([6, 4]);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = warna;
+      const pad = 3;
+      if (horizontal) {
+        // garis vertikal: jalan dari atas ke bawah, lewati area label batang
+        let mulai = area.top;
+        const halangan = kotakLabel
+          .filter(k => px >= k.x0 - pad && px <= k.x1 + pad && k.y1 > area.top && k.y0 < area.bottom)
+          .map(k => ({ a: Math.max(area.top, k.y0 - pad), b: Math.min(area.bottom, k.y1 + pad) }))
+          .sort((m, n) => m.a - n.a);
+        halangan.forEach(h => {
+          if (h.a > mulai) { ctx.beginPath(); ctx.moveTo(px, mulai); ctx.lineTo(px, h.a); ctx.stroke(); }
+          mulai = Math.max(mulai, h.b);
+        });
+        if (mulai < area.bottom) { ctx.beginPath(); ctx.moveTo(px, mulai); ctx.lineTo(px, area.bottom); ctx.stroke(); }
+      } else {
+        // garis horizontal: jalan dari kiri ke kanan, lewati area label batang
+        let mulai = area.left;
+        const halangan = kotakLabel
+          .filter(k => px >= k.y0 - pad && px <= k.y1 + pad && k.x1 > area.left && k.x0 < area.right)
+          .map(k => ({ a: Math.max(area.left, k.x0 - pad), b: Math.min(area.right, k.x1 + pad) }))
+          .sort((m, n) => m.a - n.a);
+        halangan.forEach(h => {
+          if (h.a > mulai) { ctx.beginPath(); ctx.moveTo(mulai, px); ctx.lineTo(h.a, px); ctx.stroke(); }
+          mulai = Math.max(mulai, h.b);
+        });
+        if (mulai < area.right) { ctx.beginPath(); ctx.moveTo(mulai, px); ctx.lineTo(area.right, px); ctx.stroke(); }
+      }
+      ctx.restore();
+
+      // --- teks "Avg <nilai>" dengan latar putih agar terbaca di atas batang ---
+      const namaSeri = (daftar.length > 1 && d.nama) ? d.nama + ' ' : '';
+      const teks = 'Avg ' + namaSeri + formatGarisRata(chart, d.axisId, cfg, d.rata);
+      ctx.font = '700 9px Inter, system-ui, -apple-system, sans-serif';
+      const tw = ctx.measureText(teks).width, th = 11;
+      let bx, by, tx, ty;
+      // Label diletakkan di ujung garis, tetapi digeser bila berbenturan dengan label batang
+      // atau dengan label rata-rata sumbu lain, supaya angka tetap terbaca.
+      if (horizontal) {
+        // garis vertikal: taruh di bagian bawah; kalau ada label batang di situ, geser ke atas
+        const kandidat = [area.bottom - 8, area.top + 12, area.bottom - 8 - (th + 6) * (idx + 1)];
+        ty = kandidat[0];
+        for (const k of kandidat) {
+          bx = px + 5; by = k - th / 2 - 1;
+          if (bx + tw + 6 > area.right) bx = px - 5 - tw - 6;   // jangan lewat tepi kanan
+          if (!kenaLabelBatang(chart, bx, by, tw + 6, th + 2)) { ty = k; break; }
+          ty = k;
+        }
+        // perhitungan ulang kotak akhir
+        tx = px + 5;
+        if (tx + tw + 4 > area.right) tx = px - 5 - tw;
+        bx = tx - 3; by = ty - th / 2 - 1;
+      } else {
+        tx = area.right - 4;
+        ty = px - 8 - idx * (th + 2);
+        if (ty - th / 2 < area.top) ty = px + 8 + idx * (th + 2);
+        bx = tx - tw - 3; by = ty - th / 2 - 1;
+        // kalau menempel label batang, naikkan sedikit
+        for (let geser = 0; geser < 4 && kenaLabelBatang(chart, bx, by, tw + 6, th + 2); geser++) {
+          ty += (th + 3);
+          by = ty - th / 2 - 1;
+        }
+      }
+      ctx.save();
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.fillRect(bx, by, tw + 6, th + 2);
+      ctx.strokeStyle = 'rgba(226,232,240,0.9)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx, by, tw + 6, th + 2);
+      ctx.fillStyle = '#0f172a';
+      ctx.textAlign = horizontal ? 'left' : 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(teks, tx, ty);
+      ctx.restore();
+      tertulis++;
+    });
+    ctx.restore();
+    chart.$avgInfo = daftar;
+    chart.$avgTertulis = tertulis;
   }
 };
 
@@ -4562,10 +4743,14 @@ function ensureChart(id, config) {
   if (!ctx) return null;
   if (!barLabelsRegistered && typeof Chart !== 'undefined' && Chart.register) {
     Chart.register(BAR_LABELS);
+    Chart.register(BAR_AVG_LINE);   // v1.23.27: garis rata-rata otomatis pada semua grafik batang
     barLabelsRegistered = true;
   }
   // simpan konfigurasi label bar sebagai objek biasa (hindari proxy scriptable Chart.js)
   const cfgLabel = config && config.options && config.options.plugins && config.options.plugins.barLabels;
+  // v1.23.27: konfigurasi garis rata-rata (opsional) disimpan sebagai objek biasa,
+  // karena opsi plugin berupa proxy dan tidak boleh dibaca ulang dari chart.
+  const cfgAvg = config && config.options && config.options.plugins && config.options.plugins.avgLine;
   // Dataset besar (>60 titik): matikan animasi agar ganti filter/tab terasa instan.
   // Chart kecil tetap beranimasi seperti biasa.
   let _pts = 0;
@@ -4579,11 +4764,13 @@ function ensureChart(id, config) {
     charts[id].data = config.data;
     charts[id].options = config.options;
     charts[id].$barLabels = cfgLabel || null;
+    charts[id].$avgLine = cfgAvg || null;
     charts[id].update(_big ? 'none' : undefined);
     return charts[id];
   } else {
     const chart = new Chart(ctx, config);
     chart.$barLabels = cfgLabel || null;
+    chart.$avgLine = cfgAvg || null;
     charts[id] = chart;
     return chart;
   }
@@ -4630,10 +4817,11 @@ function renderCharts(tab) {
       plugins: {
         legend: { display: true, position: 'bottom', labels: { usePointStyle: true, font:{size:11}}},
         barLabels: { display:true, fmt:'Lint', color:'#b45309', maxBars:45, rotate:true },
+        avgLine: { color:'#b45309', fmt: (v, ax) => ax === 'y1' ? BAR_LABEL_FMT.lj(v) : BAR_LABEL_FMT.Lint(v) },
         tooltip: { backgroundColor: '#0f172a', titleFont:{size:11}, bodyFont:{size:11}, padding:10, cornerRadius:12 }
       },
       scales: {
-        x: { grid:{display:false}, ticks:{font:{size:10}, maxRotation:45, autoSkip:true, maxTicksLimit:12} },
+        x: { beginAtZero:true, grid:{display:false}, ticks:{font:{size:10}, maxRotation:45, autoSkip:true, maxTicksLimit:12} },
         y: { beginAtZero:true, grid:{color:'#f1f5f9'}, ticks:{font:{size:10}} , title:{display:true,text:'Total Solar (L)',font:{size:10}} },
         y1: { beginAtZero:true, position:'right', grid:{display:false}, ticks:{font:{size:10}}, title:{display:true,text:'Ltr/Jam',font:{size:10}} }
       }
