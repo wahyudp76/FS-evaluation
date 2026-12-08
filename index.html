@@ -128,6 +128,14 @@
             }
         }
 
+        /* v1.23.28 — penanda kolom aktif pada tabel Detail Data Harian */
+        th[data-sort].sort-aktif { color: #0f172a; font-weight: 700; background-color: #f1f5f9; }
+        th[data-sort].sort-aktif::after {
+          content: ''; display: inline-block; margin-left: 4px; vertical-align: middle;
+          border-left: 4px solid transparent; border-right: 4px solid transparent;
+        }
+        th[data-sort].sort-aktif[aria-sort="ascending"]::after { border-bottom: 5px solid #059669; }
+        th[data-sort].sort-aktif[aria-sort="descending"]::after { border-top: 5px solid #059669; }
         /* v1.23.23: target sentuh chip metrik / pilihan mode / dropdown di HP.
            Terukur 23-31px (Total/avg chip, chip metrik tab Wilayah, Biaya, Utilisasi,
            Index Solar, dropdown metrik & sort). Ditulis sebagai CSS biasa supaya

@@ -5397,6 +5397,21 @@ function detailCell(col, d) {
     default: return v === '' || v === null || v === undefined ? '-' : String(v);
   }
 }
+/** v1.23.28 — Umpan balik sort: header aktif diberi warna + panah arah.
+ *  Sebelumnya mengklik header mengubah urutan baris tanpa petunjuk visual apa pun,
+ *  sehingga terasa seperti tombol yang tidak berfungsi. */
+function tandaiSortTabel() {
+  const ths = document.querySelectorAll('th[data-sort]');
+  for (let i = 0; i < ths.length; i++) {
+    const th = ths[i];
+    const aktif = th.dataset.sort === sortField;
+    th.setAttribute('aria-sort', aktif ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none');
+    th.classList.toggle('sort-aktif', aktif);
+    const ic = th.querySelector('i[data-lucide], svg');
+    if (ic) ic.classList.toggle('opacity-100', aktif);
+  }
+}
+
 function renderTable() {
   const tbody = $('#dataTableBody');
   if (!tbody) return;
@@ -5424,6 +5439,7 @@ function renderTable() {
   const tc = $('#tableCount'); if (tc) tc.textContent = formatInt(pageData.length);
   const tt = $('#tableTotal'); if (tt) tt.textContent = formatInt(total);
   const pi = $('#pageInfo'); if (pi) pi.textContent = `Page ${currentPage} / ${totalPages}`;
+  tandaiSortTabel();   // v1.23.28: penanda ▲/▼ pada header yang sedang dipakai mengurutkan
   const bp = $('#btnPrevPage'); if (bp) bp.disabled = currentPage <= 1;
   const bn = $('#btnNextPage'); if (bn) bn.disabled = currentPage >= totalPages;
   if (!pageData.length) {
