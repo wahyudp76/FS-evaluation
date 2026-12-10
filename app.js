@@ -1,5 +1,7 @@
 // PG2 Irrigation Evaluation Dashboard - ZPAS637
 // Auto-sync to Google Sheets ID: 1mhXxr7cfdnS-A_gJ6E4aixGRSzINdGP94orr-2lL45o
+// v1.23.30 — Audit putaran 2 (lanjutan): ticker header tidak lagi menampilkan angka
+//            lama saat filter menyisakan 0 baris (dulu tampak bertentangan dengan tabel).
 // v1.23.29 — Audit putaran 2: rentang tanggal "Dari" sesudah "Sampai" kini dibetulkan
 //            otomatis (dulu dashboard kosong 0 records tanpa penjelasan).
 // v1.23.28 — Audit menyeluruh: (1) hilangkan Uncaught TypeError "Failed to fetch" saat offline
@@ -3365,6 +3367,13 @@ function renderKPIs() {
   if (!kpi) {
     grid.innerHTML = '<div class="col-span-4 text-center py-8 text-slate-400 text-[13px]">Tidak ada data untuk filter ini</div>';
     secondary.innerHTML = '';
+    // v1.23.30 — angka ringkas solar & rata-rata waktu juga harus dikosongkan; dulu
+    // dibiarkan berisi nilai filter sebelumnya sehingga tampak bertentangan.
+    ['#solarTotal','#solarAvg','#avgPrepare','#avgOperating','#avgWaiting','#avgKec','#avgTebal'].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.textContent = '–';
+    });
+    updateTicker();
     return;
   }
   const cards = [
@@ -3426,7 +3435,14 @@ function updateTicker() {
   const ticker = $('#headerTicker');
   if (!ticker) return;
   const kpi = calculateKPIs();
-  if (!kpi) return;
+  // v1.23.30 — dulu `if (!kpi) return;` membuat ticker mempertahankan angka LAMA saat
+  // filter tidak menyisakan data: header bisa menampilkan "LUAS SIRAM 427,6 Ha" padahal
+  // tabel di bawahnya sudah "0 dari 0 records". Sekarang dikosongkan dengan penjelasan.
+  if (!kpi) {
+    ticker.innerHTML = '<span class="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400"><i data-lucide="filter-x" class="h-3.5 w-3.5"></i>Tidak ada aktivitas pada filter ini</span>';
+    refreshIcons();
+    return;
+  }
   const items = [
     { l:'Luas Siram', v:`${formatNumber(kpi.totalLuasSiram,1)} Ha`, c:'text-emerald-600' },
     { l:'Solar', v:`${formatInt(kpi.totalSolar)} L`, c:'text-amber-600' },
@@ -3483,7 +3499,7 @@ function renderOverviewWaktuResume() {
   const t = getWaktuTotal();
   const kpi = calculateKPIs();
   const meta = $('#overviewWaktuMeta');
-  if (!t.count || !kpi) {
+  if (!t.count || !kpi) {   // sudah menampilkan pesan kosong — aman
     host.innerHTML = '<div class="py-6 text-center text-[12px] text-slate-400">Tidak ada data waktu untuk filter ini</div>';
     if (meta) meta.textContent = '-';
     return;
