@@ -1,5 +1,7 @@
 // PG2 Irrigation Evaluation Dashboard - ZPAS637
 // Auto-sync to Google Sheets ID: 1mhXxr7cfdnS-A_gJ6E4aixGRSzINdGP94orr-2lL45o
+// v1.23.29 — Audit putaran 2: rentang tanggal "Dari" sesudah "Sampai" kini dibetulkan
+//            otomatis (dulu dashboard kosong 0 records tanpa penjelasan).
 // v1.23.28 — Audit menyeluruh: (1) hilangkan Uncaught TypeError "Failed to fetch" saat offline
 //            (netPromise ditangani sebelum ditunggu), (2) tombol "Terapkan perbaikan" tetap
 //            terkunci saat daftar kosong (dulu aktif lagi setelah repairBusy(false)),
@@ -5478,6 +5480,18 @@ function updateFilterSheetMeta() {
   el.textContent = n
     ? `${n} filter aktif • ${formatInt(filteredData.length)} dari ${formatInt(rawData.length)} records`
     : `Semua data • ${formatInt(rawData.length)} records`;
+  // v1.23.29 — beri tanda merah saat kombinasi filter tidak menyisakan satu baris pun,
+  // supaya pengguna tidak mengira dashboard rusak. Warna dipasang inline karena kelas
+  // `text-slate-400` bawaan elemen ini menang atas utilitas warna lain.
+  const kosong = rawData.length > 0 && filteredData.length === 0;
+  if (kosong) {
+    el.style.color = '#e11d48';
+    el.style.fontWeight = '600';
+    el.textContent = `Tidak ada data untuk filter ini — longgarkan filter atau tekan Reset. (${formatInt(rawData.length)} records tersedia)`;
+  } else {
+    el.style.color = '';
+    el.style.fontWeight = '';
+  }
 }
 
 function updateAll() {
@@ -5740,9 +5754,36 @@ function initFiltersUI() {
     });
   }
   renderMonthChips();
-  $('#filterStart').addEventListener('change', e=>{ filters.start = parseLocalDate(e.target.value); _tglIkutiLive = false; currentPage=1; updateAll(); });
-  $('#filterEnd').addEventListener('change', e=>{ filters.end = parseLocalDate(e.target.value); _tglIkutiLive = false; currentPage=1; updateAll(); });
-  // Kembalikan periode tanggal ke seluruh rentang data (pengganti tombol 7H/30H/90H)
+  // v1.23.29 — Tanggal "Dari" sesudah "Sampai" membuat dashboard kosong tanpa penjelasan
+  // (semua baris tersaring keluar, dan pengguna tidak tahu mengapa). Sekarang tanggal
+  // pasangannya ikut digeser agar rentangnya selalu sah, disertai pemberitahuan.
+  $('#filterStart').addEventListener('change', e=>{
+    filters.start = parseLocalDate(e.target.value); _tglIkutiLive = false; currentPage = 1;
+    _jagaRentangTanggal('start'); updateAll();
+  });
+  $('#filterEnd').addEventListener('change', e=>{
+    filters.end = parseLocalDate(e.target.value); _tglIkutiLive = false; currentPage = 1;
+    _jagaRentangTanggal('end'); updateAll();
+  });
+  // v1.23.29 — Jaga agar "Dari" <= "Sampai". Bila pengguna membalik urutannya, tanggal
+// pasangan digeser ke nilai yang baru dipilih sehingga hasilnya tidak pernah kosong
+// tanpa sebab (dulu: 0 records + dashboard kosong, tanpa pesan apa pun).
+function _jagaRentangTanggal(sumber) {
+  const s = filters.start, e = filters.end;
+  if (!s || !e || s.getTime() <= e.getTime()) return false;
+  const elS = $('#filterStart'), elE = $('#filterEnd');
+  if (sumber === 'start') {
+    filters.end = new Date(s.getTime());
+    if (elE) elE.value = formatDateISO(filters.end);
+  } else {
+    filters.start = new Date(e.getTime());
+    if (elS) elS.value = formatDateISO(filters.start);
+  }
+  showToast(`Rentang tanggal dibetulkan — tanggal "${sumber === 'start' ? 'Sampai' : 'Dari'}" ikut digeser agar urutannya sah (Dari ≤ Sampai).`, 'info', 7000);
+  return true;
+}
+
+// Kembalikan periode tanggal ke seluruh rentang data (pengganti tombol 7H/30H/90H)
   const btnRangeAll = $('#btnRangeAll');
   if (btnRangeAll) {
     btnRangeAll.addEventListener('click', ()=>{

@@ -11,7 +11,7 @@
          Badge header, label Live Sync, dan nomor cache service worker otomatis ikut.
          Dulu versi diketik manual di 4 tempat dan sempat tertinggal (app.js?v=1.23.23
          padahal aplikasi sudah v1.23.27, selisih 4 rilis). -->
-    <meta name="app-version" content="v1.23.28">
+    <meta name="app-version" content="v1.23.29">
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
@@ -38,7 +38,7 @@
          Sebelumnya app.js baru diminta setelah parser HTML selesai; dengan preload
          unduhannya berjalan bersamaan dengan CSS/font (terukur ~100-300 ms di 4G). -->
     <link rel="preconnect" href="https://docs.google.com">
-    <link rel="preload" href="./app.js?v=1.23.28" as="script" crossorigin>
+    <link rel="preload" href="./app.js?v=1.23.29" as="script" crossorigin>
     <!-- Mulai unduh data spreadsheet lebih awal: tumpang tindih dengan pemuatan skrip & font.
          Hasilnya dipakai kembali oleh app.js (tidak ada unduhan ganda). -->
     <script>
@@ -346,7 +346,10 @@
            Di HP dua kolom itu ditumpuk jadi satu kolom penuh. */
         @media (max-width: 639.98px) {
           #topEngine, #topIrigator { overflow-wrap: anywhere; }
-          .grid:has(> div > #topEngine) { grid-template-columns: 1fr; row-gap: 14px; }
+          /* v1.23.29 — dulu memakai .grid:has(> div > #topEngine); :has() belum ada di
+             Safari < 15.4 & Firefox < 121 sehingga aturan ini diabaikan di sana.
+             Sekarang memakai kelas penanda .top-engine-grid (dukungan jauh lebih luas). */
+          .top-engine-grid { grid-template-columns: 1fr; row-gap: 14px; }
         }
         /* Tab Biaya: kartu 2 kolom menyisakan 95px untuk keterangan
            ("Solar+Upah+Alat"), padahal butuh ~130px sampai menembus kartu
@@ -445,7 +448,7 @@
                             <span class="inline-flex min-w-0 items-center gap-1.5 truncate rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700 ring-1 ring-emerald-600/20">
                                 <span class="h-1.5 w-1.5 flex-shrink-0 animate-pulse rounded-full bg-emerald-500"></span><span class="truncate">ZPAS637 LIVE</span>
                             </span>
-                            <span data-app-version class="inline-flex items-center rounded-full bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-white shadow-xs">v1.23.28</span>
+                            <span data-app-version class="inline-flex items-center rounded-full bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-white shadow-xs">v1.23.29</span>
                             <span class="hidden sm:inline">•</span>
                             <span id="lastSync" class="hidden min-w-0 truncate sm:inline">Syncing...</span>
                             
@@ -523,11 +526,11 @@
                         <div class="grid grid-cols-2 gap-2">
                             <div>
                                 <span class="text-[10px] text-slate-400">Mulai</span>
-                                <input id="filterStart" type="date" class="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2.5 text-[13px] font-medium outline-none focus:border-emerald-400 focus:ring-4 focus:ring-emerald-50 transition">
+                                <input id="filterStart" aria-label="Tanggal mulai periode" type="date" class="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2.5 text-[13px] font-medium outline-none focus:border-emerald-400 focus:ring-4 focus:ring-emerald-50 transition">
                             </div>
                             <div>
                                 <span class="text-[10px] text-slate-400">Selesai</span>
-                                <input id="filterEnd" type="date" class="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2.5 text-[13px] font-medium outline-none focus:border-emerald-400 focus:ring-4 focus:ring-emerald-50 transition">
+                                <input id="filterEnd" aria-label="Tanggal selesai periode" type="date" class="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2.5 text-[13px] font-medium outline-none focus:border-emerald-400 focus:ring-4 focus:ring-emerald-50 transition">
                             </div>
                         </div>
                         <p class="text-[10px] leading-relaxed text-slate-400">Atur tanggal manual, atau pakai <strong class="font-semibold text-slate-500">Filter Bulan</strong> / <strong class="font-semibold text-slate-500">Tahun</strong> di bawah untuk periode cepat.</p>
@@ -558,10 +561,10 @@
                              sedangkan panel di layar 1024px hanya 190px -> meluber ke konten.
                              min-w-0 wajib agar flex-1 benar-benar menyusut. -->
                         <div class="flex gap-1.5 mt-2">
-                            <select id="filterYear" class="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-[12px] font-medium outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-50">
+                            <select id="filterYear" aria-label="Filter tahun" class="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-[12px] font-medium outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-50">
                                 <option value="all">Semua Tahun</option>
                             </select>
-                            <select id="filterMonthDropdown" class="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-[12px] font-medium outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-50">
+                            <select id="filterMonthDropdown" aria-label="Filter bulan" class="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-[12px] font-medium outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-50">
                                 <option value="all">Semua Bulan</option>
                                 <option value="0">Januari</option>
                                 <option value="1">Februari</option>
@@ -621,7 +624,7 @@
                         <label class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Cari Engine / Irigator / Lokasi</label>
                         <div class="relative">
                             <i data-lucide="search" class="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"></i>
-                            <input id="filterSearch" type="text" placeholder="SPC0195, ITI0186, 111C9..." class="w-full rounded-xl border border-slate-200 bg-slate-50/50 pl-10 pr-3 py-2.5 text-[13px] outline-none focus:border-emerald-400 focus:ring-4 focus:ring-emerald-50">
+                            <input id="filterSearch" aria-label="Cari engine, irigator, atau lokasi" type="text" placeholder="SPC0195, ITI0186, 111C9..." class="w-full rounded-xl border border-slate-200 bg-slate-50/50 pl-10 pr-3 py-2.5 text-[13px] outline-none focus:border-emerald-400 focus:ring-4 focus:ring-emerald-50">
                         </div>
                     </div>
                 </div>
@@ -670,7 +673,7 @@
                             <i data-lucide="table-2" class="h-3.5 w-3.5"></i><span>Detail Data Harian</span>
                         </button>
                         <span class="ml-auto hidden flex-shrink-0 items-center gap-1.5 pl-3 pr-2 text-[10px] font-medium uppercase tracking-wider text-slate-400 xl:inline-flex">
-                            <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500"></span> Live Sync <span data-app-version class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[9px] font-bold text-slate-700">v1.23.28</span>
+                            <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500"></span> Live Sync <span data-app-version class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[9px] font-bold text-slate-700">v1.23.29</span>
                         </span>
                     </div>
                 </nav>
@@ -816,7 +819,7 @@
                                 <p class="mt-1 text-[11px] text-slate-500">Fokus pemakaian solar &amp; hasil rata-rata per afdeling — satuan dibedakan: <span class="font-medium text-amber-700">Ltr/jam untuk solar</span>, <span class="font-medium text-cyan-700">m³/jam untuk debit air</span></p>
                             </div>
                             <div class="flex items-center gap-2">
-                                <select id="wilayahMetric" class="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-medium outline-none focus:border-emerald-300 focus:ring-2 focus:ring-emerald-50">
+                                <select id="wilayahMetric" aria-label="Metrik grafik performa wilayah" class="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-medium outline-none focus:border-emerald-300 focus:ring-2 focus:ring-emerald-50">
                                     <optgroup label="Pemakaian &amp; Hasil">
                                         <option value="luas">Total Luas Siram</option>
                                         <option value="solar">Total Solar</option>
@@ -885,7 +888,7 @@
                         </div>
                         <div class="flex items-center gap-2">
                             <span class="text-[11px] text-slate-500">Sort by:</span>
-                            <select id="wilayahSort" class="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-medium outline-none focus:border-emerald-300">
+                            <select id="wilayahSort" aria-label="Urutkan tabel wilayah" class="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-medium outline-none focus:border-emerald-300">
                                 <option value="totalLuas">Total Luas Tertinggi</option>
                                 <option value="avgHaPerJam">Produktivitas Ha/Jam</option>
                                 <option value="avgSolarPerHa">Efisiensi Ltr/Ha Terendah</option>
@@ -1127,7 +1130,7 @@
                             <h4 class="text-[12px] font-semibold text-slate-900">Rincian Biaya Irigasi per Periode</h4>
                             <div class="flex flex-wrap items-center gap-2">
                                 <span id="biayaPeriodeInfo" class="text-[10px] text-slate-500">Pilih granularitas</span>
-                                <select id="biayaGran" class="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-medium outline-none focus:border-amber-300">
+                                <select id="biayaGran" aria-label="Granularitas grafik biaya" class="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-medium outline-none focus:border-amber-300">
                                     <option value="all">Seluruh Periode</option>
                                     <option value="daily">Per Hari</option>
                                     <option value="weekly">Per Minggu</option>
@@ -1202,7 +1205,7 @@
                                  "877,43 Ha (ø4,99/akt)" menembus tepi kartu (terukur 10 elemen
                                  keluar, 5px melewati layar). Di bawah 1280px ditumpuk 1 kolom;
                                  item daftar diberi min-w-0 agar teks bisa menyusut. -->
-                            <div class="grid grid-cols-1 gap-5 min-[1280px]:grid-cols-2">
+                            <div class="grid grid-cols-1 gap-5 min-[1280px]:grid-cols-2 top-engine-grid">
                                 <div class="min-w-0">
                                     <div class="mb-2 flex items-center justify-between text-[11px] font-medium uppercase tracking-wide text-slate-500"><span>Engine</span><span>Ha</span></div>
                                     <div id="topEngine" class="space-y-2"></div>
@@ -1448,7 +1451,7 @@
                                 <p class="mt-1 text-[11px] text-slate-500">Menampilkan <span id="indexCount" class="font-mono">0</span> engine • kolom ZPAS637 = rekap aktivitas engine yang sama pada periode &amp; filter aktif • 4 kolom pertama (Kode Engine–Jenis) tetap terlihat saat digeser</p>
                             </div>
                             <div class="flex flex-wrap items-center gap-2">
-                                <select id="indexJustifikasi" class="rounded-full border border-slate-200 bg-white px-3 py-2 text-[12px] font-medium text-slate-700 outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-50">
+                                <select id="indexJustifikasi" aria-label="Filter justifikasi index solar" class="rounded-full border border-slate-200 bg-white px-3 py-2 text-[12px] font-medium text-slate-700 outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-50">
                                     <option value="all">Semua hasil</option>
                                     <option value="diesel">Khusus Mesin Diesel (Solar)</option>
                                     <option value="Hemat">Hemat (L/j &lt; kalibrasi)</option>
@@ -1459,7 +1462,7 @@
                                     <option value="aktif">Hanya yang ada siram</option>
                                     <option value="anomali">Hanya anomali</option>
                                 </select>
-                                <select id="indexSort" class="rounded-full border border-slate-200 bg-white px-3 py-2 text-[12px] font-medium text-slate-700 outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-50">
+                                <select id="indexSort" aria-label="Urutkan tabel index solar" class="rounded-full border border-slate-200 bg-white px-3 py-2 text-[12px] font-medium text-slate-700 outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-50">
                                     <option value="selisih">Urut: Selisih terbesar</option>
                                     <option value="deviasi">Urut: Deviasi L/jam terbesar</option>
                                     <option value="lpj">Urut: L/jam aktual tertinggi</option>
@@ -1472,7 +1475,7 @@
                                 </select>
                                 <div class="relative">
                                     <i data-lucide="search" class="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"></i>
-                                    <input id="indexSearch" type="search" placeholder="Cari engine / lokasi..." class="w-[190px] rounded-full border border-slate-200 bg-white py-2 pl-9 pr-3 text-[12px] outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-50">
+                                    <input id="indexSearch" aria-label="Cari engine di index solar" type="search" placeholder="Cari engine / lokasi..." class="w-[190px] rounded-full border border-slate-200 bg-white py-2 pl-9 pr-3 text-[12px] outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-50">
                                 </div>
                             </div>
                         </div>
@@ -1553,7 +1556,7 @@
                             <button id="btnExport" class="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-[12px] font-medium text-slate-700 hover:bg-slate-50"><i data-lucide="download" class="h-4 w-4"></i> Export CSV</button>
                             <div class="relative">
                                 <i data-lucide="search" class="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"></i>
-                                <input id="tableSearch" type="text" placeholder="Filter tabel..." class="w-[200px] rounded-full border border-slate-200 bg-slate-50 pl-9 pr-4 py-2 text-[12px] outline-none focus:border-emerald-300 focus:ring-4 focus:ring-emerald-50">
+                                <input id="tableSearch" aria-label="Cari di tabel detail data harian" type="text" placeholder="Filter tabel..." class="w-[200px] rounded-full border border-slate-200 bg-slate-50 pl-9 pr-4 py-2 text-[12px] outline-none focus:border-emerald-300 focus:ring-4 focus:ring-emerald-50">
                             </div>
                         </div>
                     </div>
@@ -1580,7 +1583,7 @@
                         </div>
                         <div class="flex items-center gap-2.5">
                             <span class="text-slate-500">Tampilkan</span>
-                            <select id="pageSizeSelect" class="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-700 outline-none focus:border-emerald-300 focus:ring-2 focus:ring-emerald-50">
+                            <select id="pageSizeSelect" aria-label="Jumlah baris per halaman" class="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-700 outline-none focus:border-emerald-300 focus:ring-2 focus:ring-emerald-50">
                                 <option value="15" selected>15 / halaman</option>
                                 <option value="30">30 / halaman</option>
                                 <option value="50">50 / halaman</option>
@@ -1612,7 +1615,7 @@
         </div>
     </div>
 
-    <script type="module" src="./app.js?v=1.23.28"></script>
+    <script type="module" src="./app.js?v=1.23.29"></script>
     <script>
         // Ikon digambar setelah library (defer) selesai dimuat
         (function renderIcons() {
