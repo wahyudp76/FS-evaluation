@@ -3,6 +3,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- v1.23.28 — SATU SUMBER KEBENARAN VERSI.
+         Saat naik versi, cukup ubah 3 titik (semuanya di index.html):
+           1. meta app-version di bawah ini,
+           2. <link rel="preload" href="./app.js?v=..."> di bagian atas,
+           3. <script type="module" src="./app.js?v=..."> di akhir halaman.
+         Badge header, label Live Sync, dan nomor cache service worker otomatis ikut.
+         Dulu versi diketik manual di 4 tempat dan sempat tertinggal (app.js?v=1.23.23
+         padahal aplikasi sudah v1.23.27, selisih 4 rilis). -->
+    <meta name="app-version" content="v1.23.28">
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
@@ -436,7 +445,7 @@
                             <span class="inline-flex min-w-0 items-center gap-1.5 truncate rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700 ring-1 ring-emerald-600/20">
                                 <span class="h-1.5 w-1.5 flex-shrink-0 animate-pulse rounded-full bg-emerald-500"></span><span class="truncate">ZPAS637 LIVE</span>
                             </span>
-                            <span class="inline-flex items-center rounded-full bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-white shadow-xs">v1.23.28</span>
+                            <span data-app-version class="inline-flex items-center rounded-full bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-white shadow-xs">v1.23.28</span>
                             <span class="hidden sm:inline">•</span>
                             <span id="lastSync" class="hidden min-w-0 truncate sm:inline">Syncing...</span>
                             
@@ -661,7 +670,7 @@
                             <i data-lucide="table-2" class="h-3.5 w-3.5"></i><span>Detail Data Harian</span>
                         </button>
                         <span class="ml-auto hidden flex-shrink-0 items-center gap-1.5 pl-3 pr-2 text-[10px] font-medium uppercase tracking-wider text-slate-400 xl:inline-flex">
-                            <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500"></span> Live Sync <span class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[9px] font-bold text-slate-700">v1.23.28</span>
+                            <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500"></span> Live Sync <span data-app-version class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[9px] font-bold text-slate-700">v1.23.28</span>
                         </span>
                     </div>
                 </nav>
@@ -1620,7 +1629,12 @@
                         window.location.reload();
                     }
                 });
-                navigator.serviceWorker.register('./sw.js?v=1.23.23')
+                // v1.23.28: nomor versi diambil dari <meta name="app-version">
+                const _metaVersi = document.querySelector('meta[name="app-version"]');
+                const _VER = (_metaVersi && _metaVersi.content) ? _metaVersi.content : 'v1';
+                document.querySelectorAll('[data-app-version]').forEach((el) => { el.textContent = _VER; });
+                // (?v= tanpa huruf v: cukup penanda cache-bust, bukan nama versi)
+                navigator.serviceWorker.register('./sw.js?v=' + _VER.replace(/^v/, ''))
                     .then(reg => {
                         console.log('SW registered:', reg.scope);
                         reg.update().catch(() => {});
