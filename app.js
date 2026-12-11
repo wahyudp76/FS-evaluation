@@ -1,5 +1,11 @@
 // PG2 Irrigation Evaluation Dashboard - ZPAS637
 // Auto-sync to Google Sheets ID: 1mhXxr7cfdnS-A_gJ6E4aixGRSzINdGP94orr-2lL45o
+// v1.23.31 — Audit putaran 3: (1) deep link hidup — mengganti/menempel hash (#utilisasi,
+//            #biaya, ...) pada tab yang sudah terbuka kini benar-benar memindahkan tab
+//            (dulu hash hanya dibaca sekali saat muat, lalu diabaikan); hash asing
+//            dinormalkan. (2) Klik tab menambah entri riwayat, sehingga tombol Back
+//            kembali ke tab sebelumnya, bukan keluar dari aplikasi. (3) Target sentuh:
+//            chip filter di tablet sentuh >=1024px dinaikkan ke 40px (dulu 23-36px).
 // v1.23.30 — Audit putaran 2 (lanjutan): ticker header tidak lagi menampilkan angka
 //            lama saat filter menyisakan 0 baris (dulu tampak bertentangan dengan tabel).
 // v1.23.29 — Audit putaran 2: rentang tanggal "Dari" sesudah "Sampai" kini dibetulkan
@@ -4263,7 +4269,7 @@ function renderTab(tab) {
 }
 
 // ===== TAB NAVIGATION =====
-function activateTab(tab, skipScroll) {
+function activateTab(tab, skipScroll, push) {
   if (TAB_IDS.indexOf(tab) === -1) tab = 'overview';
   $$('.tab-panel').forEach(p=>{ p.classList.toggle('hidden', p.id !== 'tab-'+tab); });
   $$('.tab-btn').forEach(b=>{
@@ -4278,7 +4284,14 @@ function activateTab(tab, skipScroll) {
   });
   currentTab = tab;
   try { localStorage.setItem('pg2-tab', tab); } catch(e) {}
-  try { if (history.replaceState) history.replaceState(null, '', '#'+tab); } catch(e) {}
+  // v1.23.31 — klik tab kini menghasilkan entri riwayat (pushState), sehingga
+  // tombol Back browser kembali ke tab SEBELUMNYA, bukan keluar dari aplikasi.
+  // Inisialisasi & hashchange tetap replaceState supaya tidak ada entri ganda.
+  try {
+    const mauHash = '#' + tab;
+    if (push && mauHash !== location.hash && history.pushState) history.pushState(null, '', mauHash);
+    else if (history.replaceState) history.replaceState(null, '', mauHash);
+  } catch(e) {}
 
   if (!rawData.length) return;
   const raf = (window.requestAnimationFrame || function(cb){ setTimeout(cb,16); });
@@ -4305,7 +4318,7 @@ function initTabNav() {
   btns.forEach(b=>{
     if (b.dataset.bound) return;
     b.dataset.bound = '1';
-    b.addEventListener('click', ()=> activateTab(b.dataset.tab));
+    b.addEventListener('click', ()=> activateTab(b.dataset.tab, false, true));
     // Navigasi keyboard: panah kiri/kanan, Home/End (standar tab ARIA)
     b.addEventListener('keydown', (e)=>{
       const i = btns.indexOf(b);
@@ -4314,12 +4327,33 @@ function initTabNav() {
       else if (e.key === 'ArrowLeft') next = btns[(i - 1 + btns.length) % btns.length];
       else if (e.key === 'Home') next = btns[0];
       else if (e.key === 'End') next = btns[btns.length - 1];
-      if (next) { e.preventDefault(); activateTab(next.dataset.tab, true); next.focus(); }
+      if (next) { e.preventDefault(); activateTab(next.dataset.tab, true, true); next.focus(); }
     });
   });
   let saved = '';
   try { saved = (location.hash||'').replace('#','') || localStorage.getItem('pg2-tab') || ''; } catch(e) { saved = ''; }
-  activateTab(TAB_IDS.indexOf(saved) !== -1 ? saved : 'overview', true);
+  const awalTab = TAB_IDS.indexOf(saved) !== -1 ? saved : 'overview';
+  activateTab(awalTab, true);
+
+  // v1.23.31 — deep link hidup: dulu hash HANYA dibaca sekali saat init, sehingga
+  // menempel/mengubah URL (#utilisasi, #biaya, ...) pada tab yang sudah terbuka
+  // tidak berpindah apa pun, dan hash asing dibiarkan menggantung di address bar.
+  // Sekarang hashchange menyalakan tab terkait; hash tak dikenal dinormalkan ke
+  // tab aktif supaya URL selalu mencerminkan apa yang terlihat.
+  const sinkronHash = ()=>{
+    const nama = String(location.hash||'').replace(/^#/,'').replace(/^tab-/,'');
+    if (TAB_IDS.indexOf(nama) === -1) {
+      try { if (history.replaceState) history.replaceState(null, '', '#'+currentTab); } catch(e) {}
+      return;
+    }
+    if (nama === currentTab) return;
+    activateTab(nama);
+    showToast('Pindah ke tab ' + nama, 'info');
+  };
+  window.addEventListener('hashchange', sinkronHash);
+  // pushState tidak memicu hashchange, sedangkan Back/Forward memicu popstate
+  // (dan hashchange bila fragmennya berbeda) — dua-duanya aman karena idempoten.
+  window.addEventListener('popstate', sinkronHash);
 }
 
 // ---------------------------------------------------------------- plugin label bar
@@ -7533,7 +7567,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // berjalan sebagai ES module sehingga fungsinya tidak ada di window).
   document.addEventListener('click', (e) => {
     const t = e.target.closest('[data-tab-jump]');
-    if (t) { e.preventDefault(); activateTab(t.getAttribute('data-tab-jump')); }
+    if (t) { e.preventDefault(); activateTab(t.getAttribute('data-tab-jump'), false, true); }
   });
   // Tinggi header bisa berubah (ticker terisi, tombol Install muncul, font selesai dimuat)
   // -> ukur ulang supaya offset panel filter & tab bar selalu pas.
