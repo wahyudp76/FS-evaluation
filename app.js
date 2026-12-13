@@ -779,7 +779,7 @@ function parseExactColumn(jsonText) {
     const r = t.rows[i];
     const c = r && r.c && r.c[0];
     const v = c ? c.v : null;
-    out[i] = (typeof v === 'number' && isFinite(v)) ? v : 0;
+    out[i] = (typeof v === 'number' && isFinite(v)) ? v : ''; // kosong bukan nol
   }
   return out.join(',');
 }
@@ -878,7 +878,10 @@ function buildRows(csvText, datesText, exactOper) {
       if (!row) continue;
       const w = String(row[cWil] || '').trim();
       const l = String(row[cLok] || '').trim();
-      if (w && l && !lokasiToWil[l]) lokasiToWil[l] = w;
+      if (w && l) {
+        if (!(l in lokasiToWil)) lokasiToWil[l] = w;
+        else if (lokasiToWil[l] !== w) lokasiToWil[l] = null; // lokasi ambigu: jangan menebak
+      }
     }
   }
   for (let r = 1; r < rows.length; r++) {
@@ -914,7 +917,8 @@ function buildRows(csvText, datesText, exactOper) {
       continue;
     }
     // v1.23.16: Operating Time memakai nilai ASLI (bukan CSV yang sudah dibulatkan).
-    const exactOperRow = exactArr ? parseFloat(exactArr[r - 1]) : NaN;
+    // Overlay memakai kolom M; jangan terapkan bila header telah bergeser.
+    const exactOperRow = exactArr && cOper === 12 ? parseFloat(exactArr[r - 1]) : NaN;
     const g = (i) => (i === undefined || i < 0 || row[i] === undefined ? '' : row[i]);
     const num = (i) => {
       if (i === undefined || i < 0) return 0;
@@ -1294,7 +1298,10 @@ function parseGvizJSON(text) {
       const c = rows[r].c;
       if (c && c[iWil] && c[iLok] && c[iWil].v && c[iLok].v) {
         const w = String(c[iWil].v).trim(), l = String(c[iLok].v).trim();
-        if (w && l && !lokasiToWil[l]) lokasiToWil[l] = w;
+        if (w && l) {
+          if (!(l in lokasiToWil)) lokasiToWil[l] = w;
+          else if (lokasiToWil[l] !== w) lokasiToWil[l] = null; // lokasi ambigu: jangan menebak
+        }
       }
     }
   }
@@ -1406,10 +1413,15 @@ function fingerprint(text) {
   return text.length + ':' + h.toString(36);
 }
 
+// Semua input yang mempengaruhi hasil harus ikut sidik jari.
+function payloadSignature(csv, dates, index, exact) {
+  return [csv, dates, index, exact].map(v => v ? fingerprint(v) : '-').join('|');
+}
+
 // Ambil payload (CSV + tanggal) - CSV utama, JSON penuh bila gagal
 async function fetchPayload({ preferCache = false } = {}) {
   if (preferCache) {
-    const [csv, dates, index, exact] = await Promise.all([cacheGet(CSV_URL), cacheGet(DATES_URL), cacheGet(INDEX_URL), cacheGet(EXACT_URL)]);
+    const [csv, dates, index, exact] = await Promise.all([cacheGet(CSV_URL), cacheGet(datesUrlFor(dateLetter())), cacheGet(INDEX_URL), cacheGet(EXACT_URL)]);
     if (csv && csv.length > 1000) {
       const meta = readMeta();
       // v1.23.21 — PERBAIKAN PENTING (akar masalah "sync tidak mengubah tanggal"):
@@ -1419,7 +1431,7 @@ async function fetchPayload({ preferCache = false } = {}) {
       // meta.sig lama -> dianggap "tidak berubah" -> payload baru DIBUANG dan yang
       // tampil tetap data basi selamanya. Sekarang sig dihitung dari ISI cache
       // yang benar-benar dipakai, sehingga data baru selalu terdeteksi berbeda.
-      const sigCache = fingerprint(csv) + '|' + (index ? fingerprint(index) : '-');
+      const sigCache = payloadSignature(csv, dates, index, exact);
       return { csv, dates, index, exact, sig: sigCache, ts: meta ? meta.ts : Date.now(), fromCache: true };
     }
     return null;   // cache kosong / belum ada: jangan unduh ulang dari jaringan di sini (sudah ditangani netPromise)
@@ -1473,7 +1485,7 @@ async function fetchPayload({ preferCache = false } = {}) {
   const ts = Date.now();
   if (csv && csv.length > 1000) {
     return { csv, dates, index, exact,
-             sig: fingerprint(csv) + '|' + (index ? fingerprint(index) : '-'), ts, fromCache: false };
+             sig: payloadSignature(csv, dates, index, exact), ts, fromCache: false };
   }
   // CSV bermasalah -> baru ambil JSON gviz penuh (jauh lebih besar, hanya sebagai cadangan)
   console.warn('[data] CSV gagal, memakai fallback JSON gviz');
@@ -6678,8 +6690,9 @@ async function loadData(opts = {}) {
         const meta = readMeta();
         if (probe) {
           _pendingProbe = probe;
-          if (meta && meta.probe === probe && (Date.now() - (meta.fullTs || 0)) < FULL_REFRESH_MS) {
-            setSyncLabel(Date.now(), false);
+          if (dataSource === 'live' && meta && meta.probe === probe && (Date.now() - (meta.fullTs || 0)) < FULL_REFRESH_MS) {
+            // Probe hanya memeriksa sebagian data; jangan tampilkan sebagai unduhan penuh baru.
+            setSyncLabel(meta.fullTs || meta.ts, false);
             syncFailures = 0;   // probe berhasil = endpoint reachable
             console.debug('[sync] probe sama — unduhan penuh dilewati');
             return;
@@ -6703,6 +6716,7 @@ async function loadData(opts = {}) {
         console.debug('[data] cache dibaca dalam', Math.round(performance.now() - tCache), 'ms');
         // hanya dipakai kalau memang belum ada data tampil (jangan menimpa data jaringan yang lebih baru)
         if (cached && cached.fromCache && rawData.length === 0) {
+          dataSource = 'cache';
           applyPayload(cached, { fromCache: true });
           overlay.style.display = 'none';
         }
@@ -6711,19 +6725,22 @@ async function loadData(opts = {}) {
     // 2) Data terbaru dari spreadsheet
     const payload = await netPromise;
     if (probePromise) { try { _pendingProbe = await probePromise; } catch (e) {} probePromise = null; }
+    await fixDatesColumn(payload);
+    if (payload.csv) payload.sig = payloadSignature(payload.csv, payload.dates, payload.index, payload.exact);
     const changed = payload.sig !== appliedSig;
     if (changed) {
       dataSource = 'live';
-      await fixDatesColumn(payload);          // jaga-jaga bila kolom Date di sheet berpindah
       payload.probe = _pendingProbe;
-      // simpan mentah untuk kunjungan berikutnya (sebelum teksnya dilepas dari memori)
-      if (payload.csv) { cachePut(CSV_URL, payload.csv); if (payload.dates) cachePut(payload.datesKey || DATES_URL, payload.dates); }
-      if (payload.index) cachePut(INDEX_URL, payload.index);
-      if (payload.exact) cachePut(EXACT_URL, payload.exact);   // v1.23.16: nilai asli Operating Time
+      // Jangan timpa cache sehat dengan payload yang gagal divalidasi/parse.
+      const savedPayload = { ...payload };
       applyPayload(payload);
+      if (savedPayload.csv) { cachePut(CSV_URL, savedPayload.csv); if (savedPayload.dates) cachePut(savedPayload.datesKey || DATES_URL, savedPayload.dates); }
+      if (savedPayload.index) cachePut(INDEX_URL, savedPayload.index);
+      if (savedPayload.exact) cachePut(EXACT_URL, savedPayload.exact);
       if (!first && !silent) showToast(`Data diperbarui — ${formatInt(rawData.length)} records`, 'success');
     } else {
-      // Isi sama persis — tetap catat waktu fetch penuh agar jadwal probe akurat
+      // Isi sama persis — fetch penuh berhasil, jadi sumber kini live.
+      dataSource = 'live';
       try {
         const m = readMeta();
         if (m) { m.ts = Date.now(); m.fullTs = Date.now(); if (_pendingProbe) m.probe = _pendingProbe; writeMeta(m); lastMeta = m; }
@@ -6788,7 +6805,7 @@ async function loadData(opts = {}) {
     // Jaga agar sync otomatis BERULANG tiap 5 menit (dulu: timer tidak pernah dipasang ulang
     // setelah sync pertama sehingga auto-sync mati total). Gagal = backoff progresif.
     try { scheduleSync(syncFailures > 0); } catch (e) {}
-    if (overlay) overlay.style.display = 'none';
+    if (overlay && rawData.length) overlay.style.display = 'none';
     if (manual) {
       const btn = $('#btnSync');
       if (btn) { btn.innerHTML = '<i data-lucide="refresh-cw" class="h-4 w-4"></i> Sync'; refreshIcons(); }
