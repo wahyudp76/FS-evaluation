@@ -85,3 +85,23 @@ assert.match(nodes['#speWilayahKpis'].innerHTML,/>100 </);
 assert.doesNotMatch(nodes['#speWilayahBody'].innerHTML,/AW2/);
 assert.match(nodes['#speWilayahBody'].innerHTML,/>100</);
 console.log('OK: SPE table and KPI exclude non-SPE kWh');
+// Read-only sheet reconciliation snapshot, 29 Nov 2026 (six rows).
+// Reduced to KPI inputs; source aggregate independently queried from Sheets.
+const snapshotHead = ['R Bulan','Date','Wilayah','Lokasi','Engine','Irigator','Jenis Irigator','Plan Time','Luas Siram','Kecepatan Rata-rata','Tebal Siram','Prepare Time','Operating Time','Air','Solar Terpakai (ltr)','Biaya Total','Ltr/Jam','Ltr/Ha','Jenis Engine'];
+const snapshotRows = [
+ ['AW11','137B','DEC0033','0,63','3','110','29','Rp1.044.619','9,67','46,03','DEC'],
+ ['AW14','161H','DEC0027','0,90','3','150','38','Rp1.379.046','12,67','42,22','DEC'],
+ ['AW14','161H','DEC0027','1,35','5','200','43','Rp1.765.948','8,60','31,85','DEC'],
+ ['AW14','163C','DEC0025','1,50','5','200','52','Rp1.910.375','10,40','34,67','DEC'],
+ ['AW14','163B','DEM0046','0,60','2','90','31','Rp697.352','15,50','51,67','DEM'],
+ ['AW14','150A','SPC0226','0,60','4','130','16','Rp1.857.608','4,00','26,67','SPC']
+].map(([wil,loc,eng,area,hours,water,fuel,cost,lh,lha,kind]) => ['Nov','29-Nov',wil,loc,eng,'ITI','ITI','11',area,'40','18','1',hours,water,fuel,cost,lh,lha,kind]);
+context.csv=[snapshotHead,...snapshotRows].map(r=>r.map(csvField).join(',')).join('\n');
+run('filteredData=buildRows(csv,null,null); globalThis.snapshot=calculateKPIsRaw()');
+assert.equal(context.snapshot.totalRecords,6);
+close(context.snapshot.totalLuasSiram,5.58);
+close(context.snapshot.avgOperating*6,22);
+close(context.snapshot.totalSolar,209);
+close(context.snapshot.totalBiaya,8654948);
+close(context.snapshot.totalAir,880);
+console.log('OK: 29-Nov-2026 six-row sheet snapshot matches dashboard KPI calculations');
