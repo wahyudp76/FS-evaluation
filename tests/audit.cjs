@@ -54,3 +54,34 @@ assert.equal(context.result.length,expected.rows);
 close(context.result.reduce((a,r)=>a+r.luasSiram,0),expected.area);
 close(context.result.reduce((a,r)=>a+r.solarTerpakai,0),expected.solar);
 console.log(`OK: ${expected.rows} fixture rows, area and diesel totals agree with independent CSV reader`);
+// Current production headers use Ltr/Jam and Ltr/Ha, not Solar Ltr/jam/Ha.
+const liveHead = ['R Bulan','Date','Wilayah','Lokasi','Engine','Irigator','Jenis Irigator','Plan Time','Luas Siram','Kecepatan Rata-rata','Tebal Siram','Prepare Time','Operating Time','Solar Terpakai (ltr)','Ltr/Jam','Ltr/Ha'];
+const liveRow = ['Nov','29-Nov','AW11','137B','DEC0033','BTI0037','BTI','11','0,63','30','17','9','3','29','9,67','46,03'];
+const csvField = x => '"'+x.replaceAll('"','""')+'"';
+context.csv=[liveHead,liveRow].map(r=>r.map(csvField).join(',')).join('\n');
+run('globalThis.result=buildRows(csv,null,null)');
+close(context.result[0].solarPerJam,29/3);
+close(context.result[0].solarPerHa,29/0.63);
+const cols=liveHead.map(label=>({label}));
+const vals=liveRow.map((v,i)=>({v:i===1?'Date(2026,10,29)':([7,8,9,10,11,12,13,14,15].includes(i)?Number(v.replace(',','.')):v)}));
+context.gviz='google.visualization.Query.setResponse('+JSON.stringify({table:{cols,rows:[{c:vals}]}})+');';
+run('globalThis.result=parseGvizJSON(gviz)');
+close(context.result[0].solarPerJam,9.67);
+close(context.result[0].solarPerHa,46.03);
+console.log('OK: current sheet solar ratio headers parsed by CSV and JSON');
+// Non-SPE rows with kWh exist in the live sheet. They must not enter SPE metrics.
+run(`filteredData = [
+ {wilayah:'AW1',engine:'SPE001',jenisEngine:'SPE',kwh:100,operatingTime:10,luasSiram:5},
+ {wilayah:'AW1',engine:'SPC001',jenisEngine:'SPC',kwh:200,operatingTime:20,luasSiram:10},
+ {wilayah:'AW2',engine:'SPC002',jenisEngine:'SPC',kwh:300,operatingTime:30,luasSiram:15}
+]; wilayahSort='totalKwh'; globalThis.stats=getWilayahStatsRaw();`);
+assert.equal(context.stats.find(x=>x.wilayah==='AW1').speKwh,100);
+assert.equal(context.stats.find(x=>x.wilayah==='AW1').totalKwh,300);
+assert.equal(context.stats.find(x=>x.wilayah==='AW1').kwhPerJam,10);
+const nodes={'#speWilayahKpis':{innerHTML:''},'#speWilayahBody':{innerHTML:''}};
+context.document.querySelector=s=>nodes[s]||null;
+run('renderSpeWilayah(stats)');
+assert.match(nodes['#speWilayahKpis'].innerHTML,/>100 </);
+assert.doesNotMatch(nodes['#speWilayahBody'].innerHTML,/AW2/);
+assert.match(nodes['#speWilayahBody'].innerHTML,/>100</);
+console.log('OK: SPE table and KPI exclude non-SPE kWh');
