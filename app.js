@@ -5579,31 +5579,25 @@ function scheduleIdlePrefetch() {
   }, { timeout: 2500 });
 }
 
-function initFiltersUI() {
-  if (rawData.length===0) return;
-  if (!$('#filterStart') || !$('#wilayahCheckboxes')) return;   // HTML tak lengkap -> pakai bawaan
-  const minDate = rawDataMinDate || rawData[0].date;
-  const maxDate = rawDataMaxDate || rawData[rawData.length-1].date;
-  $('#filterStart').value = formatDateISO(minDate);
-  $('#filterEnd').value = formatDateISO(maxDate);
-  filters.start = minDate;
-  filters.end = maxDate;
+function refreshFilterOptions() {
+  if (!rawData.length || !$('#wilayahCheckboxes')) return;
   // Satu lintasan: kumpulkan nama wilayah + jumlah recordnya (dulu filter() per wilayah)
   const wilayahCount = {};
   for (let i = 0; i < rawData.length; i++) {
     const w = rawData[i].wilayah;
     wilayahCount[w] = (wilayahCount[w] || 0) + 1;
   }
-  const wilayahSet = Object.keys(wilayahCount).sort();
+  const wilayahSet = [...new Set([...Object.keys(wilayahCount), ...filters.wilayah])].sort();
   const wilayahContainer = $('#wilayahCheckboxes');
   wilayahContainer.innerHTML = wilayahSet.map(w=>`
     <label class="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white cursor-pointer transition">
       <input type="checkbox" value="${esc(w)}" class="wilayah-cb h-3.5 w-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500">
       <span class="text-[12px] font-medium text-slate-700">${esc(w)}</span>
-      <span class="ml-auto text-[10px] font-mono text-slate-400">${formatInt(wilayahCount[w])}</span>
+      <span class="ml-auto text-[10px] font-mono text-slate-400">${formatInt(wilayahCount[w] || 0)}</span>
     </label>
   `).join('');
   wilayahContainer.querySelectorAll('.wilayah-cb').forEach(cb=>{
+    cb.checked = filters.wilayah.has(cb.value);
     cb.addEventListener('change', (e)=>{
       if (e.target.checked) filters.wilayah.add(e.target.value);
       else filters.wilayah.delete(e.target.value);
@@ -5616,17 +5610,18 @@ function initFiltersUI() {
     const j = rawData[i].jenisEngine;
     if (j) jenisCount[j] = (jenisCount[j] || 0) + 1;
   }
-  const jenisSet = Object.keys(jenisCount).sort();
+  const jenisSet = [...new Set([...Object.keys(jenisCount), ...filters.jenisEngine])].sort();
   const jenisContainer = $('#jenisCheckboxes');
   if (jenisContainer) {
     jenisContainer.innerHTML = jenisSet.map(j=>`
     <label class="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white cursor-pointer transition">
       <input type="checkbox" value="${esc(j)}" class="jenis-cb h-3.5 w-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500">
       <span class="text-[12px] font-medium text-slate-700 font-mono">${esc(j)}</span>
-      <span class="ml-auto text-[10px] font-mono text-slate-400">${formatInt(jenisCount[j])}</span>
+      <span class="ml-auto text-[10px] font-mono text-slate-400">${formatInt(jenisCount[j] || 0)}</span>
     </label>
   `).join('') || '<div class="px-2 py-3 text-center text-[11px] text-slate-400">Tidak ada data jenis engine</div>';
     jenisContainer.querySelectorAll('.jenis-cb').forEach(cb=>{
+      cb.checked = filters.jenisEngine.has(cb.value);
       cb.addEventListener('change', (ev)=>{
         if (ev.target.checked) filters.jenisEngine.add(ev.target.value);
         else filters.jenisEngine.delete(ev.target.value);
@@ -5641,7 +5636,7 @@ function initFiltersUI() {
     const pw = rawData[i].powerEngine || '-';
     powerCount[pw] = (powerCount[pw] || 0) + 1;
   }
-  const powerSet = Object.keys(powerCount).sort((a, b) => {
+  const powerSet = [...new Set([...Object.keys(powerCount), ...filters.powerEngine])].sort((a, b) => {
     const na = parseFloat(a), nb = parseFloat(b);
     if (isFinite(na) && isFinite(nb)) return na - nb;      // urut angka: 45, 75, 130, ...
     if (isFinite(na)) return -1;
@@ -5654,7 +5649,7 @@ function initFiltersUI() {
     <label class="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white cursor-pointer transition">
       <input type="checkbox" value="${esc(pw)}" class="power-cb h-3.5 w-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500">
       <span class="text-[12px] font-medium text-slate-700">${pw === '-' ? 'Tanpa data' : esc(pw) + ' hp'}</span>
-      <span class="ml-auto text-[10px] font-mono text-slate-400">${formatInt(powerCount[pw])}</span>
+      <span class="ml-auto text-[10px] font-mono text-slate-400">${formatInt(powerCount[pw] || 0)}</span>
     </label>
   `).join('') || '<div class="px-2 py-3 text-center text-[11px] text-slate-400">Tidak ada data Power Engine</div>';
     powerContainer.querySelectorAll('.power-cb').forEach(cb=>{
@@ -5667,9 +5662,25 @@ function initFiltersUI() {
     });
   }
   // Dropdown tahun (dulu ada tepat setelah blok Jenis Engine; dipulihkan lagi)
-  const yearsSet = [...new Set(rawData.map(d=>d.date.getFullYear()))].sort();
+  const yearsSet = [...new Set([...rawData.map(d=>String(d.date.getFullYear())), ...(filters.year === 'all' ? [] : [filters.year])])].sort();
   const yearSel = $('#filterYear');
-  if (yearSel) yearSel.innerHTML = '<option value="all">Semua Tahun</option>' + yearsSet.map(y=>`<option value="${y}">${y}</option>`).join('');
+  if (yearSel) {
+    yearSel.innerHTML = '<option value="all">Semua Tahun</option>' + yearsSet.map(y=>`<option value="${y}">${y}</option>`).join('');
+    yearSel.value = filters.year;
+  }
+}
+
+function initFiltersUI() {
+  if (rawData.length===0) return;
+  if (!$('#filterStart') || !$('#wilayahCheckboxes')) return;   // HTML tak lengkap -> pakai bawaan
+  const minDate = rawDataMinDate || rawData[0].date;
+  const maxDate = rawDataMaxDate || rawData[rawData.length-1].date;
+  $('#filterStart').value = formatDateISO(minDate);
+  $('#filterEnd').value = formatDateISO(maxDate);
+  filters.start = minDate;
+  filters.end = maxDate;
+  refreshFilterOptions();
+  const yearSel = $('#filterYear');
   const shortNames = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
   function renderMonthChips() {
     const container = $('#activeMonthChips');
@@ -6633,6 +6644,7 @@ function applyPayload(payload, { fromCache = false } = {}) {
   appliedSig = payload.sig;
   _dqSetelahParse(fromCache, _awal);
   if (!filtersUIReady) { initFiltersUI(); initTabNav(); filtersUIReady = true; }
+  else refreshFilterOptions();
   lastMeta = { sig: payload.sig, ts: payload.ts, rows: rows.length, probe: payload.probe || null, fullTs: payload.ts };
   writeMeta(lastMeta);
   _ikutiRentangLive();   // v1.15.0: default selalu awal–akhir data live; pilihan manual tak tersentuh
