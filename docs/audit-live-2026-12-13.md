@@ -46,3 +46,12 @@ browser dapat menghasilkan perbedaan sehingga belum dianggap hasil rekonsiliasi.
 layout atau interaksi browser. Belum diuji seluruh KPI, perbandingan semua
 record, konsistensi snapshot paralel, tombol, layar mobile/desktop, atau tulis
 repair. Tidak ada perubahan pada spreadsheet atau deployment dalam audit lanjutan.
+
+## Rekonsiliasi lanjutan: sampel hari terakhir
+
+Enam record tanggal 29 November 2026 dibaca dari spreadsheet (nilai terformat),
+lalu kolom KPI-nya dimasukkan ke pengujian parser CSV dan fungsi `calculateKPIsRaw`.
+Hasil cocok dengan query agregat spreadsheet: 6 record, 5,58 Ha, 22 jam operasi,
+209 L solar, Rp8.654.948 dan 880 m³ air. Ini hanya uji fungsi pada satu hari,
+tanpa browser, dan tidak membuktikan kesesuaian seluruh filter maupun data live
+pada setiap saat. Fixture menggunakan nilai kolom yang relevan saja.
