@@ -865,7 +865,9 @@ function buildRows(csvText, datesText, exactOper) {
         cBAlat = I('Biaya Alat'), cBTotal = I('Biaya Total'), cRpHa = I('Rp/Ha'),
         cKwh = (I('Kosumsi kWh') !== undefined ? I('Kosumsi kWh') : (I('Konsumsi kWh') !== undefined ? I('Konsumsi kWh') : I('kwh'))),
         cHaHari = I('Ha/Hari'),
-        cHaJam = I('Ha/Jam'), cSolarJam = I('Solar Ltr/jam'), cSolarHa = I('Solar Ltr/Ha'), cJEng = I('Jenis Engine'),
+        cHaJam = I('Ha/Jam'),
+        cSolarJam = I('Solar Ltr/jam') !== undefined ? I('Solar Ltr/jam') : I('Ltr/Jam'),
+        cSolarHa = I('Solar Ltr/Ha') !== undefined ? I('Solar Ltr/Ha') : I('Ltr/Ha'), cJEng = I('Jenis Engine'),
         cBulan = I('R Bulan');
   need('Date'); need('Wilayah'); need('Luas Siram'); need('Biaya Total');
 
@@ -1337,7 +1339,8 @@ function parseGvizJSON(text) {
       biayaTotal: rowBTotal, rpPerHa: rowRpHa,
       kwh: num('Kosumsi kWh') || num('Konsumsi kWh') || num('kwh'),
       haPerHari: num('Ha/Hari'), haPerJam: num('Ha/Jam'),
-      solarPerJam: num('Solar Ltr/jam'), solarPerHa: num('Solar Ltr/Ha'), jenisEngine: str('Jenis Engine'),
+      solarPerJam: num(idx['Solar Ltr/jam'] !== undefined ? 'Solar Ltr/jam' : 'Ltr/Jam'),
+      solarPerHa: num(idx['Solar Ltr/Ha'] !== undefined ? 'Solar Ltr/Ha' : 'Ltr/Ha'), jenisEngine: str('Jenis Engine'),
       // v1.23.22: kolom AM "Power Engine" (45 / 75 / 130 / 150 / 220 / 260)
       powerEngine: powerEngineBersih(str('Power Engine')),
       bulanR: str('R Bulan'),
@@ -1772,7 +1775,7 @@ function getWilayahStatsRaw() {
     if (wilayahSort==='totalSolar') return b.totalSolar - a.totalSolar;
     if (wilayahSort==='avgUtil') return b.avgUtilization - a.avgUtilization;
     if (wilayahSort==='avgRpPerHa') return a.rpPerHa - b.rpPerHa; // lower is better (rasio total:total)
-    if (wilayahSort==='totalKwh') return b.totalKwh - a.totalKwh;
+    if (wilayahSort==='totalKwh') return b.speKwh - a.speKwh;
     if (wilayahSort==='kwhPerJam') return b.kwhPerJam - a.kwhPerJam;
     if (wilayahSort==='airPerJam') return b.airPerJam - a.airPerJam;   // v1.23.26: debit air m³/jam
     if (wilayahSort==='airPerHa') return b.airPerHa - a.airPerHa;      // v1.23.26: intensitas air m³/Ha
@@ -3100,7 +3103,7 @@ function renderWilayahDetail() {
           <div><span class="text-slate-400">Jam Op</span><div class="font-medium">${formatNumber(s.avgOperating,1)}h</div></div>
           <div><span class="text-slate-400">Util</span><div class="font-medium ${s.avgUtilization>=70?'text-emerald-600':'text-amber-600'}">${formatNumber(s.avgUtilization,1)}%</div></div>
         </div>
-        ${s.speCount ? `<div class="mt-2 pt-2 border-t border-slate-200/60 flex items-center justify-between text-[10px] text-purple-700 font-medium"><span>Listrik SPE (${s.speCount} unit)</span><span>${formatInt(s.totalKwh)} kWh • ${formatNumber(s.kwhPerJam, 2)} kWh/j</span></div>` : ''}
+        ${s.speCount ? `<div class="mt-2 pt-2 border-t border-slate-200/60 flex items-center justify-between text-[10px] text-purple-700 font-medium"><span>Listrik SPE (${s.speCount} unit)</span><span>${formatInt(s.speKwh)} kWh • ${formatNumber(s.kwhPerJam, 2)} kWh/j</span></div>` : ''}
       </div>
     `).join('');
   }
@@ -3223,8 +3226,8 @@ function renderSpeWilayah(stats) {
   const tbody = $('#speWilayahBody');
   if (!kpiEl && !tbody) return;
 
-  const speStats = stats.filter(s => (s.speCount && s.speCount > 0) || (s.totalKwh && s.totalKwh > 0)).sort((a, b) => b.totalKwh - a.totalKwh);
-  const totalKwh = speStats.reduce((a, s) => a + (s.totalKwh || 0), 0);
+  const speStats = stats.filter(s => s.speCount > 0).sort((a, b) => b.speKwh - a.speKwh);
+  const totalKwh = speStats.reduce((a, s) => a + (s.speKwh || 0), 0);
   const totalSpeOperating = speStats.reduce((a, s) => a + (s.speOperating || 0), 0);
   const totalSpeLuas = speStats.reduce((a, s) => a + (s.speLuas || 0), 0);
   const totalSpeCount = speStats.reduce((a, s) => a + (s.speCount || 0), 0);
@@ -3266,9 +3269,9 @@ function renderSpeWilayah(stats) {
     }
     tbody.innerHTML = speStats.map(s => {
       let statusBadge = '';
-      if (s.totalKwh > 0 && s.kwhPerJam > 1.0) {
+      if (s.speKwh > 0 && s.kwhPerJam > 1.0) {
         statusBadge = '<span class="inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-amber-200">Tinggi (Beban Puncak)</span>';
-      } else if (s.totalKwh > 0) {
+      } else if (s.speKwh > 0) {
         statusBadge = '<span class="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-200">Normal Operasional</span>';
       } else {
         statusBadge = '<span class="inline-flex rounded-full bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200">kWh Belum Tercatat</span>';
@@ -3280,7 +3283,7 @@ function renderSpeWilayah(stats) {
           <td class="px-4 py-2.5 text-center"><span class="rounded-full bg-purple-50 px-2 py-0.5 font-medium text-purple-700">${formatInt(s.speCount || 0)}</span></td>
           <td class="px-4 py-2.5 text-right text-slate-700">${formatNumber(s.speOperating || 0, 1)}</td>
           <td class="px-4 py-2.5 text-right font-medium text-slate-800">${formatNumber(s.speLuas || 0, 2)}</td>
-          <td class="px-4 py-2.5 text-right font-bold text-purple-700">${formatInt(s.totalKwh || 0)}</td>
+          <td class="px-4 py-2.5 text-right font-bold text-purple-700">${formatInt(s.speKwh || 0)}</td>
           <td class="px-4 py-2.5 text-right font-semibold ${s.kwhPerJam > 1 ? 'text-amber-700' : 'text-slate-800'}">${s.kwhPerJam ? formatNumber(s.kwhPerJam, 2) : '-'}</td>
           <td class="px-4 py-2.5 text-right text-slate-800">${s.kwhPerHa ? formatNumber(s.kwhPerHa, 2) : '-'}</td>
           <td class="px-4 py-2.5 text-center">${statusBadge}</td>
@@ -5006,7 +5009,7 @@ function renderCharts(tab) {
     biayaAlat: { get:s=>(s.biayaAlat||0),   label:'Biaya Alat (Rp)',           color:'rgba(139,92,246,0.8)',  fmt:'rp' },
     rpPerJam:  { get:s=>(s.rpPerJam!==undefined?s.rpPerJam:(s.totalOperating?s.totalBiaya/s.totalOperating:0)), label:'Biaya Rp/Jam Operasi', color:'rgba(14,116,144,0.85)', fmt:'rp' },
     rpPerLiter:{ get:s=>(s.rpPerLiter!==undefined?s.rpPerLiter:0), label:'Biaya Rp/Liter Solar', color:'rgba(190,24,93,0.8)', fmt:'rp' },
-    kwh:       { get:s=>s.totalKwh,  label:'Total Listrik SPE (kWh)',        color:'rgba(168,85,247,0.85)', fmt:'kwh' },
+    kwh:       { get:s=>s.speKwh,    label:'Total Listrik SPE (kWh)',        color:'rgba(168,85,247,0.85)', fmt:'kwh' },
     kwhPerJam: { get:s=>s.kwhPerJam, label:'Konsumsi Listrik SPE (kWh/Jam)', color:'rgba(147,51,234,0.85)', fmt:'num2' },
     kwhPerHa:  { get:s=>s.kwhPerHa,  label:'Intensitas Listrik SPE (kWh/Ha)', color:'rgba(126,34,206,0.85)', fmt:'num2' }
   };
