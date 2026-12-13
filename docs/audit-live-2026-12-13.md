@@ -55,3 +55,27 @@ Hasil cocok dengan query agregat spreadsheet: 6 record, 5,58 Ha, 22 jam operasi,
 209 L solar, Rp8.654.948 dan 880 m³ air. Ini hanya uji fungsi pada satu hari,
 tanpa browser, dan tidak membuktikan kesesuaian seluruh filter maupun data live
 pada setiap saat. Fixture menggunakan nilai kolom yang relevan saja.
+
+## Uji browser lanjutan dan perbaikan opsi filter
+
+Chromium headless dijalankan lokal dengan data contoh 17.131 baris pada viewport
+1440×900 dan 390×844. Enam tab, pencarian engine, filter bulan, reset, unduh
+CSV, laci filter mobile dan overflow horizontal pada kedua viewport lulus uji;
+tidak ada error JavaScript yang terdeteksi pada skenario tersebut. Ketergantungan
+Chart.js/Lucide disediakan lokal, permintaan Google Sheets diblokir, dan service
+worker dinonaktifkan. Karenanya ini bukan uji koneksi live, PWA/offline, semua
+kontrol, semua perangkat atau audit visual manual.
+
+Ditemukan bahwa setelah payload berikutnya dimuat, daftar wilayah, jenis engine,
+power engine dan tahun tetap menggunakan data pertama. Diperbaiki agar opsi
+mengikuti payload baru dan pilihan aktif tetap terlihat, termasuk bila nilainya
+sudah tidak ada dalam data baru. Skenario browser menyuntikkan payload sintetis
+melalui `applyPayload` dan memverifikasi opsi baru serta pilihan sebelumnya.
+Tes ada di `tests/browser-audit.cjs`; membutuhkan server lokal dan dependensi
+Playwright/Chromium, Chart.js serta Lucide yang dipasang terpisah. Eksekusi
+fungsi internal diekspos khusus dalam respons JavaScript tes, bukan di produksi.
+
+Belum terverifikasi: rekonsiliasi seluruh dataset live dan semua filter, sync
+jaringan nyata serta cache/service worker, tombol lainnya, aksesibilitas lengkap,
+performa lintas perangkat dan otorisasi server-side endpoint perbaikan. Risiko
+pemetaan tahun CSV yang ambigu dan respons CSV/overlay yang tidak atomik tetap ada.
