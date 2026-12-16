@@ -222,6 +222,7 @@ function filtersOpen() { const p = document.getElementById('filterPanel'); retur
 function openFilters() {
   const panel = document.getElementById('filterPanel');
   if (!panel) return;
+  closeNavSheet(false);
   syncHeaderOffset();
   panel.classList.add('is-open');
   const bd = document.getElementById('filterBackdrop'); if (bd) bd.classList.add('is-open');
@@ -240,7 +241,7 @@ function closeFilters(restoreFocus = true) {
   const btn = document.getElementById('btnFilters');
   if (btn) {
     btn.setAttribute('aria-expanded', 'false');
-    if (restoreFocus && filtersAreMobile()) btn.focus({ preventScroll: true });
+    if (restoreFocus) btn.focus({ preventScroll: true });
   }
 }
 function toggleFilters() { filtersOpen() ? closeFilters() : openFilters(); }
@@ -4283,7 +4284,27 @@ function renderTab(tab) {
   dirtyTabs.delete(tab);
 }
 
-// ===== TAB NAVIGATION =====
+// ===== DASHBOARD NAVIGATION =====
+function closeNavSheet(restoreFocus = true) {
+  const sheet = document.getElementById('navSheet');
+  if (!sheet || sheet.hidden) return;
+  sheet.hidden = true;
+  const scrim = document.getElementById('navScrim'); if (scrim) scrim.hidden = true;
+  document.body.classList.remove('nav-open');
+  const more = document.getElementById('navMore');
+  if (more) { more.setAttribute('aria-expanded', 'false'); if (restoreFocus) more.focus({ preventScroll: true }); }
+}
+function openNavSheet() {
+  const sheet = document.getElementById('navSheet');
+  if (!sheet) return;
+  closeFilters(false);
+  sheet.hidden = false;
+  const scrim = document.getElementById('navScrim'); if (scrim) scrim.hidden = false;
+  document.body.classList.add('nav-open');
+  const more = document.getElementById('navMore'); if (more) more.setAttribute('aria-expanded', 'true');
+  const close = document.getElementById('navSheetClose'); if (close) close.focus({ preventScroll: true });
+}
+
 function activateTab(tab, skipScroll, push) {
   if (TAB_IDS.indexOf(tab) === -1) tab = 'overview';
   $$('.tab-panel').forEach(p=>{ p.classList.toggle('hidden', p.id !== 'tab-'+tab); });
@@ -4297,6 +4318,12 @@ function activateTab(tab, skipScroll, push) {
       try { b.scrollIntoView({ block:'nearest', inline:'center', behavior:'smooth' }); } catch(e) {}
     }
   });
+  $$('[data-nav-tab]').forEach(b => {
+    if (b.dataset.navTab === tab) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
+  const more = document.getElementById('navMore');
+  if (more) more.classList.toggle('is-active', tab === 'utilisasi' || tab === 'indexsolar');
   currentTab = tab;
   try { localStorage.setItem('pg2-tab', tab); } catch(e) {}
   // v1.23.31 — klik tab kini menghasilkan entri riwayat (pushState), sehingga
@@ -4317,13 +4344,7 @@ function activateTab(tab, skipScroll, push) {
     if (panel) panel.querySelectorAll('canvas').forEach(cv => { const ch = charts[cv.id]; if (ch) { try { ch.resize(); } catch(e) {} } });
     refreshIcons();
     if (!skipScroll) {
-      const nav = document.querySelector('nav[aria-label="Navigasi tab dashboard"]');
-      if (nav) {
-        const y = nav.getBoundingClientRect().top + window.pageYOffset - (headerHeight() + 16);
-        window.scrollTo({ top: Math.max(0, Math.round(y)), behavior: 'smooth' });
-      } else {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   });
 }
@@ -4338,13 +4359,41 @@ function initTabNav() {
     b.addEventListener('keydown', (e)=>{
       const i = btns.indexOf(b);
       let next = null;
-      if (e.key === 'ArrowRight') next = btns[(i + 1) % btns.length];
-      else if (e.key === 'ArrowLeft') next = btns[(i - 1 + btns.length) % btns.length];
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = btns[(i + 1) % btns.length];
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = btns[(i - 1 + btns.length) % btns.length];
       else if (e.key === 'Home') next = btns[0];
       else if (e.key === 'End') next = btns[btns.length - 1];
       if (next) { e.preventDefault(); activateTab(next.dataset.tab, true, true); next.focus(); }
     });
   });
+  $$('[data-nav-tab]').forEach(b => b.addEventListener('click', () => {
+    const tab = b.dataset.navTab;
+    const fromSheet = !!b.closest('#navSheet');
+    closeNavSheet(false);
+    activateTab(tab, false, true);
+    if (fromSheet) {
+      const dock = document.querySelector('.mobile-bottom-nav [data-nav-tab="' + tab + '"]') || document.getElementById('navMore');
+      if (dock) dock.focus({ preventScroll: true });
+    }
+  }));
+  const more = document.getElementById('navMore');
+  if (more) more.addEventListener('click', openNavSheet);
+  const close = document.getElementById('navSheetClose');
+  if (close) close.addEventListener('click', () => closeNavSheet());
+  const scrim = document.getElementById('navScrim');
+  if (scrim) scrim.addEventListener('click', () => closeNavSheet());
+  document.addEventListener('keydown', e => {
+    const sheet = document.getElementById('navSheet');
+    if (!sheet || sheet.hidden) return;
+    if (e.key === 'Escape') { e.preventDefault(); closeNavSheet(); }
+    if (e.key === 'Tab') {
+      const controls = Array.from(sheet.querySelectorAll('button'));
+      const first = controls[0], last = controls[controls.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+  });
+  window.addEventListener('resize', debounce(() => { if (!filtersAreMobile()) closeNavSheet(false); }, 200));
   let saved = '';
   try { saved = (location.hash||'').replace('#','') || localStorage.getItem('pg2-tab') || ''; } catch(e) { saved = ''; }
   const awalTab = TAB_IDS.indexOf(saved) !== -1 ? saved : 'overview';
