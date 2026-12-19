@@ -86,7 +86,7 @@
       "name": "Evaluasi Solar",
       "short_name": "Solar",
       "description": "Lihat evaluasi penggunaan solar harian/mingguan/bulanan",
-      "url": "./index.html#solar",
+      "url": "./index.html#indexsolar",
       "icons": [
         {
           "src": "./assets/icon-192.png",
@@ -98,7 +98,7 @@
       "name": "Luas Siram",
       "short_name": "Luas",
       "description": "Monitoring luas siram realisasi",
-      "url": "./index.html#luas",
+      "url": "./index.html#wilayah",
       "icons": [
         {
           "src": "./assets/icon-192.png",

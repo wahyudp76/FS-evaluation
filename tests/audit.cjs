@@ -34,6 +34,22 @@ context.csv = [swapped,moved].map(a=>a.join(',')).join('\n'); context.overlay='9
 run('globalThis.result = buildRows(csv, null, overlay)');
 assert.equal(context.result[0].operatingTime,19);
 console.log('OK: exact values, payload signatures, ambiguous locations, shifted column');
+// Every detail header must map to the same real field as DETAIL_COLS (not sheet positions).
+const html = fs.readFileSync('index.html','utf8');
+const tableStart = html.indexOf('<table class="w-full text-left text-[12px]">', html.indexOf('id="tab-data"'));
+const tableHead = html.slice(tableStart, html.indexOf('</thead>', tableStart));
+const htmlSortKeys = [...tableHead.matchAll(/<th\b[^>]*data-sort="([^"]+)"/g)].map(m=>m[1]);
+const detailSortKeys = run('JSON.stringify(DETAIL_COLS.map(c => c.s))');
+assert.deepEqual(htmlSortKeys, JSON.parse(detailSortKeys));
+assert.equal(htmlSortKeys.length, 37);
+console.log('OK: all 37 detail-table sort headers map to the matching data field');
+// PWA shortcuts must resolve to an actual dashboard tab, not an obsolete hash.
+const manifest = JSON.parse(fs.readFileSync('manifest.json','utf8'));
+for (const shortcut of manifest.shortcuts || []) {
+  const hash = new URL(shortcut.url, 'https://example.invalid/').hash.slice(1);
+  assert.ok(html.includes('id="tabbtn-' + hash + '"'), `shortcut ${shortcut.name} has invalid tab hash: ${hash}`);
+}
+console.log('OK: PWA shortcuts target existing dashboard tabs');
 // Compare the full bundled CSV with an independent Python CSV reader. This checks
 // fixture parity, not the live spreadsheet or the optional unrounded JSON overlay.
 const {execFileSync} = require('node:child_process');
@@ -69,6 +85,19 @@ run('globalThis.result=parseGvizJSON(gviz)');
 close(context.result[0].solarPerJam,9.67);
 close(context.result[0].solarPerHa,46.03);
 console.log('OK: current sheet solar ratio headers parsed by CSV and JSON');
+// Real read-only source row from ZPAS637!A2:AM2 (39 columns; two reference fields are intentionally omitted from the 37-field UI).
+const liveSourceHead = ['R Bulan','Date','Wilayah','Lokasi','Engine','Irigator','Jenis Irigator','Plan Time','Luas Siram','Kecepatan Rata-rata','Tebal Siram','Prepare Time','Operating Time','Waiting Time','Repair','Down Time','Standby','Off Time','Tot, Oper, Time','Total Avail','Total Time','% Availability','% Utilization','Air','Solar Terpakai (ltr)','Biaya Solar (Std)','Biaya Upah','Biaya Alat','Biaya Total','Rp/Ha','Kosumsi kWh','Ha/Hari','Ha/Jam','Ltr/Jam','Ltr/Ha','Jenis Engine','R Lokasi','R Irigator','Power Engine'];
+const liveSourceRow = ['Nov','29-Nov','AW11','137B','DEC0033','BTI0037','BTI','11,00','0,63','30,00','17,00','9,00','3','0,00','0,00','0,00','0,00','0,00','12,00','12,00','12,00','100,00','25,00','110,00','29,00','Rp313.029','Rp400.891','Rp330.699','Rp1.044.619','Rp1.658.125','0,00','0,63','0,21','9,67','46,03','DEC','137B','BTI0037','220'];
+context.csv = [liveSourceHead,liveSourceRow].map(r=>r.map(csvField).join(',')).join('\n');
+run('globalThis.result=buildRows(csv,null,null)');
+assert.equal(context.result.length,1);
+assert.equal(context.result[0].date.getMonth(),10);
+assert.equal(context.result[0].wilayah,'AW11');
+assert.equal(context.result[0].powerEngine,'220');
+close(context.result[0].luasSiram,0.63); close(context.result[0].solarTerpakai,29);
+close(context.result[0].biayaSolar,313029); close(context.result[0].biayaUpah,400891);
+close(context.result[0].biayaAlat,330699); close(context.result[0].biayaTotal,1044619);
+console.log('OK: live 39-column Sheets row maps into the dashboard fields and Indonesian currency/numbers parse correctly');
 // Non-SPE rows with kWh exist in the live sheet. They must not enter SPE metrics.
 run(`filteredData = [
  {wilayah:'AW1',engine:'SPE001',jenisEngine:'SPE',kwh:100,operatingTime:10,luasSiram:5},
