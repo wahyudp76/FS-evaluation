@@ -70,5 +70,33 @@ assert.equal(pages.length, 2501);
 assert.deepEqual(Array.from(pages, row => row.source_row_number), Array.from({ length: 2501 }, (_, i) => i + 2));
 assert.ok(maxConcurrentRequests > 1, 'page fetches should overlap');
 assert.deepEqual(requestedOffsets, [0, 1000, 2000, 3000, 4000]);
-console.log('OK: Supabase view adapters parse correctly and fetch immutable pages concurrently');
+
+// Minimal IndexedDB test double verifies last-good snapshot persistence and recovery.
+const localSnapshots = new Map();
+const fakeDb = {
+  objectStoreNames: { contains: name => name === 'snapshots' },
+  close() {},
+  transaction() {
+    const tx = {};
+    tx.objectStore = () => ({
+      get(key) {
+        const request = {};
+        queueMicrotask(() => { request.result = localSnapshots.get(key); request.onsuccess?.(); queueMicrotask(() => tx.oncomplete?.()); });
+        return request;
+      },
+      put(value) { localSnapshots.set(value.key, value); queueMicrotask(() => tx.oncomplete?.()); },
+      clear() { localSnapshots.clear(); queueMicrotask(() => tx.oncomplete?.()); }
+    });
+    return tx;
+  }
+};
+context.indexedDB = { open() { const request = {}; queueMicrotask(() => { request.result = fakeDb; request.onsuccess?.(); }); return request; } };
+await run("writeSupabaseSnapshotCache({ signature: 'supabase:44:45', activityCsv: 'activities', indexCsv: 'index', ts: 123 })");
+const cached = await run('readSupabaseSnapshotCache()');
+assert.equal(cached.activityCsv, 'activities');
+assert.equal(cached.indexCsv, 'index');
+assert.equal(cached.signature, 'supabase:44:45');
+await run('clearSupabaseSnapshotCache()');
+assert.equal(localSnapshots.size, 0);
+console.log('OK: Supabase pagination, last-good IndexedDB cache, and view adapters');
 })().catch(error => { console.error(error); process.exitCode = 1; });

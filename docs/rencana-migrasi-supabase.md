@@ -107,8 +107,8 @@ Jika kelak perlu sinkronisasi delta, tambahkan ID sumber UUID yang immutable pad
 ## 6. Implementasi yang sudah ada
 
 - Migration SQL membuat staging privat, kontrol sync dan riwayat run; read model memublikasikan view read-only `irrigation_activities`, `solar_index`, dan `irrigation_sync_status`.
-- Snapshot penuh aktif: `ZPAS637` ID 4 (19.858 baris) dan `Index Solar` ID 3 (151 baris). Promosi kedua snapshot berjalan atomik; kegagalan tidak mengganti snapshot aktif sebelumnya.
-- Edge Function `irrigation-sync` berstatus ACTIVE. Ia membaca Google GViz di server, menulis staging melalui service-role secret, dan mempromosikan snapshot setelah validasi jumlah baris. Service-role key tidak ada di browser.
+- Snapshot penuh aktif terakhir: `ZPAS637` ID 11 (19.858 baris) dan `Index Solar` ID 12 (151 baris). Promosi kedua snapshot berjalan atomik; kegagalan tidak mengganti snapshot aktif sebelumnya.
+- Edge Function `irrigation-sync` berstatus ACTIVE versi 3. Ia membaca Google GViz di server, menulis staging melalui service-role secret, mempromosikan snapshot setelah validasi jumlah baris, dan mencatat durasi tiap fase serta total. Service-role key tidak ada di browser.
 - Semua pengunjung dapat meminta sync manual tanpa CAPTCHA. Database menegakkan satu run aktif, lease 15 menit, dan cooldown global 5 menit; tidak ada limit harian tambahan.
 - Supabase Cron `irrigation-sheet-sync-daily` aktif dengan jadwal `0 18 * * *` (01.00 WIB). Manual dan terjadwal menggunakan lock/cooldown yang sama; bila manual sync baru saja dijalankan, Cron dapat tertolak cooldown. Sync tersebut tetap sudah mengambil snapshot terbaru.
 
@@ -119,13 +119,16 @@ Jika kelak perlu sinkronisasi delta, tambahkan ID sumber UUID yang immutable pad
 - Adapter mempertahankan format CSV internal agar parser, KPI, filter, dan grafik lama tetap digunakan. Index Solar juga dipetakan ke parser yang sama.
 - Edge Function mengimpor hingga 500 baris per RPC dengan tiga batch paralel per sheet (RPC SQL membatasi 500 baris).
 - Tombol Sync memanggil Edge Function. Browser menggunakan publishable key, bukan service-role key.
-- Permintaan GViz awal dari `index.html` telah dihapus agar browser tidak lagi mengambil data operasional langsung dari Google Sheets. Versi aplikasi dan service worker dinaikkan ke `v1.23.38` untuk memuat perubahan ini tanpa cache lama.
+- Permintaan GViz awal dari `index.html` telah dihapus agar browser tidak lagi mengambil data operasional langsung dari Google Sheets. Versi aplikasi dan service worker dinaikkan ke `v1.23.39` untuk memuat perubahan ini tanpa cache lama.
+- View `irrigation_dashboard_summary` menyediakan agregat snapshot ringkas untuk ditampilkan ketika detail 20 ribu baris sedang dimuat.
+- Snapshot Supabase terakhir disimpan sebagai cache lokal IndexedDB. Browser menampilkan snapshot terakhir sambil memvalidasi ID aktif; kegagalan jaringan tidak langsung menggantinya dengan data contoh.
 - Jika Supabase tidak dapat dibaca saat pertama kali dimuat, aplikasi masih menyediakan data contoh dengan label yang jelas.
 
 ## 8. Verifikasi dan status rilis
 
 - Lulus: `node --check app.js`.
-- Lulus: `node tests/supabase-adapter.cjs` — pemetaan activity dan Index Solar cocok dengan parser lama.
+- Lulus: `node tests/supabase-adapter.cjs` — pemetaan activity dan Index Solar cocok dengan parser lama; paging paralel mempertahankan urutan dan filter snapshot.
+- View `irrigation_dashboard_summary` live telah direkonsiliasi: 19.858 aktivitas; 68.424,26 Ha; 2.356.094,47 L; 273.884,4 jam; Rp106.888.159.183; dan 11.703.074 m³ air.
 - Lulus: `node tests/audit.cjs` — fixture 17.131 baris dan audit snapshot historis. Audit mengeluarkan stderr `Kolom tidak ditemukan: Biaya Total`, tetapi proses selesai dengan exit code 0.
 - Lulus: `git diff --check`.
 - Browser end-to-end belum lulus/terkonfirmasi: Chromium yang dipasang untuk uji tidak dapat start karena `libnss3.so`, `libnssutil3.so`, dan `libnspr4.so` tidak tersedia di environment. QA visual tab, filter, ekspor, dan mobile harus dijalankan sebelum deploy.

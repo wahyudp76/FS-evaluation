@@ -100,6 +100,8 @@ Deno.serve(async (request) => {
 
   let token: string | null = null;
   let runId: string | null = null;
+  const syncStartedAt = performance.now();
+  const timing = { source_ms: 0, staging_ms: 0, promote_ms: 0 };
   try {
     let body: any = {};
     try { body = await request.json(); } catch { /* empty POST is treated as a manual sync */ }
@@ -119,28 +121,37 @@ Deno.serve(async (request) => {
     runId = await rpc<string>('irrigation_create_run', { p_trigger_kind: trigger });
 
     // Both sheets must be captured before either becomes active.
+    let phaseStartedAt = performance.now();
     const [activities, index] = await Promise.all([
       fetchSheet('ZPAS637'),
       fetchSheet('Index Solar'),
     ]);
+    timing.source_ms = Math.round(performance.now() - phaseStartedAt);
     if (activities.rows.length < 10000 || index.rows.length < 1) throw new Error('source_row_count_below_safety_floor');
 
+    phaseStartedAt = performance.now();
     const [activitySnapshotId, indexSnapshotId] = await Promise.all([
       stageSheet(runId, activities),
       stageSheet(runId, index),
     ]);
+    timing.staging_ms = Math.round(performance.now() - phaseStartedAt);
+    phaseStartedAt = performance.now();
     await rpc('irrigation_promote_sync', {
       p_run_id: runId,
       p_activity_snapshot_id: activitySnapshotId,
       p_index_snapshot_id: indexSnapshotId,
       p_token: token,
     });
+    timing.promote_ms = Math.round(performance.now() - phaseStartedAt);
+    const totalMs = Math.round(performance.now() - syncStartedAt);
+    console.info('[irrigation-sync] promoted', { runId, activityRows: activities.rows.length, indexRows: index.rows.length, ...timing, total_ms: totalMs });
 
     return json(200, {
       status: 'promoted',
       run_id: runId,
       activity_rows: activities.rows.length,
       index_rows: index.rows.length,
+      timings_ms: { ...timing, total: totalMs },
       completed_at: new Date().toISOString(),
     });
   } catch (error) {
@@ -155,7 +166,7 @@ Deno.serve(async (request) => {
         });
       } catch { /* lease expiry remains the final safety net */ }
     }
-    console.error('[irrigation-sync]', errorCode);
-    return json(502, { status: 'failed', error_code: errorCode });
+    console.error('[irrigation-sync]', { errorCode, ...timing, elapsed_ms: Math.round(performance.now() - syncStartedAt) });
+    return json(502, { status: 'failed', error_code: errorCode, timings_ms: { ...timing, elapsed: Math.round(performance.now() - syncStartedAt) } });
   }
 });
