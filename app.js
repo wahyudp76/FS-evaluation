@@ -6788,6 +6788,19 @@ function csvSerializeValue(value) {
   const text = String(value);
   return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
 }
+// Supabase returns numeric JSON values, while the legacy CSV parser expects the
+// spreadsheet's id-ID decimal convention. Keep decimal numbers comma-formatted so
+// toNumFast does not mistake them for malformed sheet text or parse them as thousands.
+const SUPABASE_NUMBER_FORMAT = new Intl.NumberFormat('id-ID', { useGrouping: false, maximumSignificantDigits: 17 });
+function csvSerializeSupabaseValue(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const text = String(value);
+    // Preserve the exact shortest JS representation for ordinary values; use Intl
+    // only for exponent notation, which the legacy parser does not understand.
+    value = /[eE]/.test(text) ? SUPABASE_NUMBER_FORMAT.format(value) : text.replace('.', ',');
+  }
+  return csvSerializeValue(value);
+}
 function isoToUsDate(value) {
   const m = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
   return m ? `${m[2]}/${m[3]}/${m[1]}` : (value || '');
@@ -6892,7 +6905,7 @@ function activitiesToCsv(items) {
     ['Ltr/Jam','diesel_liters_per_hour'],['Ltr/Ha','diesel_liters_per_ha'],['Jenis Engine','jenis_engine'],['R Lokasi','source_lokasi'],
     ['R Irigator','source_irigator'],['Power Engine','power_engine']
   ];
-  return [columns.map(([label]) => csvSerializeValue(label)).join(','), ...items.map(row => columns.map(([, key]) => csvSerializeValue(row[key])).join(','))].join('\n');
+  return [columns.map(([label]) => csvSerializeValue(label)).join(','), ...items.map(row => columns.map(([, key]) => csvSerializeSupabaseValue(row[key])).join(','))].join('\n');
 }
 function solarIndexToCsv(items) {
   const columns = [
@@ -6903,7 +6916,7 @@ function solarIndexToCsv(items) {
   ];
   return [columns.map(([label]) => csvSerializeValue(label)).join(','), ...items.map(row => columns.map(([, key]) => {
     const value = key === 'activity_date' ? isoToUsDate(row[key]) : row[key];
-    return csvSerializeValue(value);
+    return csvSerializeSupabaseValue(value);
   }).join(','))].join('\n');
 }
 async function triggerSupabaseSync() {
