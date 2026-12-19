@@ -11,7 +11,7 @@
          Badge header, label Live Sync, dan nomor cache service worker otomatis ikut.
          Dulu versi diketik manual di 4 tempat dan sempat tertinggal (app.js?v=1.23.23
          padahal aplikasi sudah v1.23.27, selisih 4 rilis). -->
-    <meta name="app-version" content="v1.23.37">
+    <meta name="app-version" content="v1.23.38">
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
@@ -36,7 +36,7 @@
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <!-- Preload aplikasi dashboard. Data operasional dimuat dari snapshot Supabase; browser
          tidak membuka Google Sheets secara langsung. -->
-    <link rel="preload" href="./app.js?v=1.23.37" as="script" crossorigin>
+    <link rel="preload" href="./app.js?v=1.23.38" as="script" crossorigin>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -473,7 +473,7 @@
                             <span class="inline-flex min-w-0 items-center gap-1.5 truncate rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700 ring-1 ring-emerald-600/20">
                                 <span class="h-1.5 w-1.5 flex-shrink-0 animate-pulse rounded-full bg-emerald-500"></span><span class="truncate">ZPAS637 LIVE</span>
                             </span>
-                            <span data-app-version class="inline-flex items-center rounded-full bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-white shadow-xs">v1.23.37</span>
+                            <span data-app-version class="inline-flex items-center rounded-full bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-white shadow-xs">v1.23.38</span>
                             <span class="hidden sm:inline">•</span>
                             <span id="lastSync" class="hidden min-w-0 truncate sm:inline">Syncing...</span>
                             
@@ -1661,7 +1661,7 @@
         </div>
     </div>
 
-    <script type="module" src="./app.js?v=1.23.37"></script>
+    <script type="module" src="./app.js?v=1.23.38"></script>
     <script>
         // Ikon digambar setelah library (defer) selesai dimuat
         (function renderIcons() {

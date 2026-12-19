@@ -6727,6 +6727,7 @@ async function fixDatesColumn(payload) {
 const SUPABASE_ACTIVITIES_TABLE = 'irrigation_activities';
 const SUPABASE_INDEX_TABLE = 'solar_index';
 const SUPABASE_PAGE_SIZE = 1000;
+const SUPABASE_PAGE_CONCURRENCY = 4;
 function csvSerializeValue(value) {
   if (value === null || value === undefined) return '';
   const text = String(value);
@@ -6736,25 +6737,43 @@ function isoToUsDate(value) {
   const m = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
   return m ? `${m[2]}/${m[3]}/${m[1]}` : (value || '');
 }
+async function fetchSupabasePage(table, snapshotId, offset) {
+  const url = new URL(`${SUPABASE_URL}/rest/v1/${table}`);
+  url.searchParams.set('select', '*');
+  url.searchParams.set('order', 'source_row_number.asc');
+  url.searchParams.set('source_snapshot_id', `eq.${snapshotId}`);
+  url.searchParams.set('limit', String(SUPABASE_PAGE_SIZE));
+  url.searchParams.set('offset', String(offset));
+  const response = await fetch(url, {
+    cache: 'no-store',
+    headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Accept: 'application/json' },
+    signal: AbortSignal.timeout ? AbortSignal.timeout(45000) : undefined
+  });
+  if (!response.ok) throw new Error(`Supabase ${table}: HTTP ${response.status}`);
+  const page = await response.json();
+  if (!Array.isArray(page)) throw new Error(`Respons Supabase ${table} tidak valid`);
+  return page;
+}
 async function fetchSupabaseTable(table, snapshotId) {
   const all = [];
-  for (let offset = 0; ; offset += SUPABASE_PAGE_SIZE) {
-    const url = new URL(`${SUPABASE_URL}/rest/v1/${table}`);
-    url.searchParams.set('select', '*');
-    url.searchParams.set('order', 'source_row_number.asc');
-    url.searchParams.set('source_snapshot_id', `eq.${snapshotId}`);
-    url.searchParams.set('limit', String(SUPABASE_PAGE_SIZE));
-    url.searchParams.set('offset', String(offset));
-    const response = await fetch(url, {
-      cache: 'no-store',
-      headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Accept: 'application/json' },
-      signal: AbortSignal.timeout ? AbortSignal.timeout(45000) : undefined
-    });
-    if (!response.ok) throw new Error(`Supabase ${table}: HTTP ${response.status}`);
-    const page = await response.json();
-    if (!Array.isArray(page)) throw new Error(`Respons Supabase ${table} tidak valid`);
-    all.push(...page);
-    if (page.length < SUPABASE_PAGE_SIZE) break;
+  let offset = 0;
+  // Fetch the first page alone so small tables (Index Solar) don't generate empty requests.
+  let page = await fetchSupabasePage(table, snapshotId, offset);
+  all.push(...page);
+  if (page.length < SUPABASE_PAGE_SIZE) return all;
+  offset += SUPABASE_PAGE_SIZE;
+
+  // Snapshot rows are immutable and ordered by source row, so disjoint ranges can be
+  // fetched concurrently without risking a mixed or skipped page during a promotion.
+  while (page.length === SUPABASE_PAGE_SIZE) {
+    const offsets = Array.from({ length: SUPABASE_PAGE_CONCURRENCY }, (_, i) => offset + i * SUPABASE_PAGE_SIZE);
+    const pages = await Promise.all(offsets.map((nextOffset) => fetchSupabasePage(table, snapshotId, nextOffset)));
+    for (let i = 0; i < pages.length; i++) {
+      page = pages[i];
+      all.push(...page);
+      offset += SUPABASE_PAGE_SIZE;
+      if (page.length < SUPABASE_PAGE_SIZE) return all;
+    }
   }
   return all;
 }
@@ -6826,16 +6845,22 @@ async function loadDataFromSupabase({ manual = false, silent = false } = {}) {
     }
     const status = await fetchSupabaseSyncStatus();
     if (!status?.active_activity_snapshot_id || !status?.active_index_snapshot_id) throw new Error('Snapshot Supabase belum tersedia');
-    // Pin kedua tabel ke ID snapshot dari status terlebih dahulu agar pagination tidak mencampur dua sync.
-    const [activities, solarIndex] = await Promise.all([
-      fetchSupabaseTable(SUPABASE_ACTIVITIES_TABLE, status.active_activity_snapshot_id),
-      fetchSupabaseTable(SUPABASE_INDEX_TABLE, status.active_index_snapshot_id)
-    ]);
-    if (!activities.length) throw new Error('Snapshot Supabase belum tersedia');
     const activitySnapshot = status.active_activity_snapshot_id;
     const indexSnapshot = status.active_index_snapshot_id;
     const signature = `supabase:${activitySnapshot}:${indexSnapshot}`;
     dataSource = 'supabase';
+    // The 5-minute heartbeat only checks for a new promoted snapshot. Avoid downloading
+    // ~20k unchanged rows again when both active snapshot IDs are identical.
+    if (signature === appliedSig && rawData.length) {
+      setSyncLabel(status?.last_success_at ? new Date(status.last_success_at).getTime() : Date.now(), false);
+      return;
+    }
+    // Pin both tables to the status snapshot IDs so parallel pagination cannot mix runs.
+    const [activities, solarIndex] = await Promise.all([
+      fetchSupabaseTable(SUPABASE_ACTIVITIES_TABLE, activitySnapshot),
+      fetchSupabaseTable(SUPABASE_INDEX_TABLE, indexSnapshot)
+    ]);
+    if (!activities.length) throw new Error('Snapshot Supabase belum tersedia');
     if (signature !== appliedSig) {
       applyPayload({
         csv: activitiesToCsv(activities),
