@@ -6792,7 +6792,7 @@ function isoToUsDate(value) {
   const m = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
   return m ? `${m[2]}/${m[3]}/${m[1]}` : (value || '');
 }
-async function fetchSupabasePage(table, snapshotId, offset) {
+async function fetchSupabasePage(table, snapshotId, startRowNumber) {
   const startedAt = performance.now();
   const url = new URL(`${SUPABASE_URL}/rest/v1/${table}`);
   const columns = table === SUPABASE_ACTIVITIES_TABLE
@@ -6801,8 +6801,10 @@ async function fetchSupabasePage(table, snapshotId, offset) {
   url.searchParams.set('select', columns);
   url.searchParams.set('order', 'source_row_number.asc');
   url.searchParams.set('source_snapshot_id', `eq.${snapshotId}`);
+  // Use indexed key ranges instead of OFFSET: large offsets on this computed view time out.
+  url.searchParams.append('source_row_number', `gte.${startRowNumber}`);
+  url.searchParams.append('source_row_number', `lt.${startRowNumber + SUPABASE_PAGE_SIZE}`);
   url.searchParams.set('limit', String(SUPABASE_PAGE_SIZE));
-  url.searchParams.set('offset', String(offset));
   let response;
   try {
     response = await fetch(url, {
@@ -6811,36 +6813,39 @@ async function fetchSupabasePage(table, snapshotId, offset) {
       signal: AbortSignal.timeout ? AbortSignal.timeout(45000) : undefined
     });
   } catch (error) {
-    console.error('[supabase-load] page request failed', { table, snapshotId, offset, elapsedMs: Math.round(performance.now() - startedAt), error: error?.message || String(error) });
+    console.error('[supabase-load] page request failed', { table, snapshotId, startRowNumber, elapsedMs: Math.round(performance.now() - startedAt), error: error?.message || String(error) });
     throw error;
   }
   if (!response.ok) {
-    console.error('[supabase-load] page response failed', { table, snapshotId, offset, status: response.status, elapsedMs: Math.round(performance.now() - startedAt) });
-    throw new Error(`Supabase ${table}: HTTP ${response.status}`);
+    let detail = null;
+    try { detail = await response.clone().json(); } catch (e) {}
+    console.error('[supabase-load] page response failed', { table, snapshotId, startRowNumber, status: response.status, code: detail?.code || null, message: String(detail?.message || '').slice(0, 180), elapsedMs: Math.round(performance.now() - startedAt) });
+    throw new Error(`Supabase ${table}: HTTP ${response.status}${detail?.code ? ` (${detail.code})` : ''}`);
   }
   const page = await response.json();
   if (!Array.isArray(page)) throw new Error(`Respons Supabase ${table} tidak valid`);
-  console.debug('[supabase-load] page', { table, offset, rows: page.length, elapsedMs: Math.round(performance.now() - startedAt) });
+  console.debug('[supabase-load] page', { table, startRowNumber, rows: page.length, elapsedMs: Math.round(performance.now() - startedAt) });
   return page;
 }
 async function fetchSupabaseTable(table, snapshotId) {
   const all = [];
-  let offset = 0;
-  // Fetch the first page alone so small tables (Index Solar) don't generate empty requests.
-  let page = await fetchSupabasePage(table, snapshotId, offset);
+  let pageIndex = 0;
+  // Source row numbers are assigned sequentially when a full snapshot is staged.
+  // Key ranges use the composite (snapshot_id, source_row_number) index and avoid
+  // the increasingly expensive OFFSET scan that timed out around page 7.
+  let page = await fetchSupabasePage(table, snapshotId, 2);
   all.push(...page);
   if (page.length < SUPABASE_PAGE_SIZE) return all;
-  offset += SUPABASE_PAGE_SIZE;
+  pageIndex++;
 
-  // Snapshot rows are immutable and ordered by source row, so disjoint ranges can be
-  // fetched concurrently without risking a mixed or skipped page during a promotion.
+  // Immutable snapshot ranges are disjoint, so adjacent ranges remain safe in parallel.
   while (page.length === SUPABASE_PAGE_SIZE) {
-    const offsets = Array.from({ length: SUPABASE_PAGE_CONCURRENCY }, (_, i) => offset + i * SUPABASE_PAGE_SIZE);
-    const pages = await Promise.all(offsets.map((nextOffset) => fetchSupabasePage(table, snapshotId, nextOffset)));
+    const starts = Array.from({ length: SUPABASE_PAGE_CONCURRENCY }, (_, i) => 2 + (pageIndex + i) * SUPABASE_PAGE_SIZE);
+    const pages = await Promise.all(starts.map((startRow) => fetchSupabasePage(table, snapshotId, startRow)));
     for (let i = 0; i < pages.length; i++) {
       page = pages[i];
       all.push(...page);
-      offset += SUPABASE_PAGE_SIZE;
+      pageIndex++;
       if (page.length < SUPABASE_PAGE_SIZE) return all;
     }
   }

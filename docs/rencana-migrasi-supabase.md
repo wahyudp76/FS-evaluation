@@ -107,19 +107,19 @@ Jika kelak perlu sinkronisasi delta, tambahkan ID sumber UUID yang immutable pad
 ## 6. Implementasi yang sudah ada
 
 - Migration SQL membuat staging privat, kontrol sync dan riwayat run; read model memublikasikan view read-only `irrigation_activities`, `solar_index`, dan `irrigation_sync_status`.
-- Snapshot penuh aktif terakhir: `ZPAS637` ID 11 (19.858 baris) dan `Index Solar` ID 12 (151 baris). Promosi kedua snapshot berjalan atomik; kegagalan tidak mengganti snapshot aktif sebelumnya.
+- Snapshot penuh aktif terakhir: `ZPAS637` ID 13 (19.858 baris) dan `Index Solar` ID 14 (151 baris). Promosi kedua snapshot berjalan atomik; kegagalan tidak mengganti snapshot aktif sebelumnya.
 - Edge Function `irrigation-sync` berstatus ACTIVE versi 3. Ia membaca Google GViz di server, menulis staging melalui service-role secret, mempromosikan snapshot setelah validasi jumlah baris, dan mencatat durasi tiap fase serta total. Service-role key tidak ada di browser.
 - Semua pengunjung dapat meminta sync manual tanpa CAPTCHA. Database menegakkan satu run aktif, lease 15 menit, dan cooldown global 5 menit; tidak ada limit harian tambahan.
 - Supabase Cron `irrigation-sheet-sync-daily` aktif dengan jadwal `0 18 * * *` (01.00 WIB). Manual dan terjadwal menggunakan lock/cooldown yang sama; bila manual sync baru saja dijalankan, Cron dapat tertolak cooldown. Sync tersebut tetap sudah mengambil snapshot terbaru.
 
 ## 7. Perubahan dashboard pada branch ini
 
-- `app.js` membaca status dan dua view Supabase, melakukan pagination 1.000 baris dengan empat halaman paralel, serta mem-pin setiap query ke snapshot ID dari status supaya halaman data tidak mencampur dua snapshot.
+- `app.js` membaca status dan dua view Supabase, melakukan pagination 1.000 baris dengan empat rentang `source_row_number` paralel, serta mem-pin setiap query ke snapshot ID dari status supaya halaman data tidak mencampur dua snapshot. Tidak memakai OFFSET.
 - Heartbeat 5-menit hanya membaca status; jika kedua snapshot ID tidak berubah, browser melewati unduhan ulang puluhan ribu baris.
 - Adapter mempertahankan format CSV internal agar parser, KPI, filter, dan grafik lama tetap digunakan. Index Solar juga dipetakan ke parser yang sama.
 - Edge Function mengimpor hingga 500 baris per RPC dengan tiga batch paralel per sheet (RPC SQL membatasi 500 baris).
 - Tombol Sync memanggil Edge Function. Browser menggunakan publishable key, bukan service-role key.
-- Permintaan GViz awal dari `index.html` telah dihapus agar browser tidak lagi mengambil data operasional langsung dari Google Sheets. Versi aplikasi dan service worker dinaikkan ke `v1.23.39` untuk memuat perubahan ini tanpa cache lama.
+- Permintaan GViz awal dari `index.html` telah dihapus agar browser tidak lagi mengambil data operasional langsung dari Google Sheets. Versi aplikasi dan service worker dinaikkan ke `v1.23.40` untuk memuat perubahan ini tanpa cache lama.
 - View `irrigation_dashboard_summary` menyediakan agregat snapshot ringkas untuk ditampilkan ketika detail 20 ribu baris sedang dimuat.
 - Snapshot Supabase terakhir disimpan sebagai cache lokal IndexedDB. Browser menampilkan snapshot terakhir sambil memvalidasi ID aktif; kegagalan jaringan tidak langsung menggantinya dengan data contoh.
 - Jika Supabase tidak dapat dibaca saat pertama kali dimuat, aplikasi masih menyediakan data contoh dengan label yang jelas.
@@ -131,7 +131,8 @@ Jika kelak perlu sinkronisasi delta, tambahkan ID sumber UUID yang immutable pad
 - View `irrigation_dashboard_summary` live telah direkonsiliasi: 19.858 aktivitas; 68.424,26 Ha; 2.356.094,47 L; 273.884,4 jam; Rp106.888.159.183; dan 11.703.074 m³ air.
 - Lulus: `node tests/audit.cjs` — fixture 17.131 baris dan audit snapshot historis. Audit mengeluarkan stderr `Kolom tidak ditemukan: Biaya Total`, tetapi proses selesai dengan exit code 0.
 - Lulus: `git diff --check`.
-- Browser end-to-end belum lulus/terkonfirmasi: Chromium yang dipasang untuk uji tidak dapat start karena `libnss3.so`, `libnssutil3.so`, dan `libnspr4.so` tidak tersedia di environment. QA visual tab, filter, ekspor, dan mobile harus dijalankan sebelum deploy.
+- Investigasi 500: PostgREST mengembalikan SQLSTATE `57014` (statement timeout) untuk halaman OFFSET di sekitar baris 7.000; rentang berindeks `source_row_number` pada baris 7.002 dan 19.002 terbukti HTTP 200. Pagination telah dialihkan ke rentang keyset.
+- Browser end-to-end belum lulus/terkonfirmasi: Chromium yang dipasang untuk uji tidak dapat start karena `libnss3.so`, `libnssutil3.so`, dan `libnspr4.so` tidak tersedia di environment. QA visual tab, filter, ekspor, dan mobile harus dijalankan setelah deploy.
 - Workflow GitHub Pages hanya deploy pada push ke `main`; web belum dideploy dari branch ini.
 
 ## 9. Langkah terakhir sebelum merge/deploy
