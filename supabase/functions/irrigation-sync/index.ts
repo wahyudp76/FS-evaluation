@@ -74,16 +74,22 @@ async function stageSheet(runId: string, sheet: SheetSnapshot): Promise<number> 
   });
   if (createError || snapshotId == null) throw new Error(`database_snapshot_${sheet.name.replace(/\W/g, '_').toLowerCase()}`);
 
-  const batchSize = 400;
-  for (let start = 0; start < sheet.rows.length; start += batchSize) {
-    const batch = sheet.rows.slice(start, start + batchSize).map((values, offset) => ({
-      source_row_number: start + offset + 2,
-      values_json: values,
-    }));
-    await rpc('irrigation_insert_snapshot_rows', {
-      p_snapshot_id: snapshotId,
-      p_rows: batch,
-    });
+  const batchSize = 500; // SQL RPC batas maksimum 500 baris per pemanggilan.
+  const batchConcurrency = 3;
+  const batchStride = batchSize * batchConcurrency;
+  for (let windowStart = 0; windowStart < sheet.rows.length; windowStart += batchStride) {
+    const inserts = [];
+    for (let batchStart = windowStart; batchStart < Math.min(windowStart + batchStride, sheet.rows.length); batchStart += batchSize) {
+      const batch = sheet.rows.slice(batchStart, batchStart + batchSize).map((values, offset) => ({
+        source_row_number: batchStart + offset + 2,
+        values_json: values,
+      }));
+      inserts.push(rpc('irrigation_insert_snapshot_rows', {
+        p_snapshot_id: snapshotId,
+        p_rows: batch,
+      }));
+    }
+    await Promise.all(inserts);
   }
   return Number(snapshotId);
 }

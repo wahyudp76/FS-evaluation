@@ -114,10 +114,12 @@ Jika kelak perlu sinkronisasi delta, tambahkan ID sumber UUID yang immutable pad
 
 ## 7. Perubahan dashboard pada branch ini
 
-- `app.js` membaca status dan dua view Supabase, melakukan pagination 1.000 baris, serta mem-pin setiap query ke snapshot ID dari status supaya halaman data tidak mencampur dua snapshot.
+- `app.js` membaca status dan dua view Supabase, melakukan pagination 1.000 baris dengan empat halaman paralel, serta mem-pin setiap query ke snapshot ID dari status supaya halaman data tidak mencampur dua snapshot.
+- Heartbeat 5-menit hanya membaca status; jika kedua snapshot ID tidak berubah, browser melewati unduhan ulang puluhan ribu baris.
 - Adapter mempertahankan format CSV internal agar parser, KPI, filter, dan grafik lama tetap digunakan. Index Solar juga dipetakan ke parser yang sama.
+- Edge Function mengimpor hingga 500 baris per RPC dengan tiga batch paralel per sheet (RPC SQL membatasi 500 baris).
 - Tombol Sync memanggil Edge Function. Browser menggunakan publishable key, bukan service-role key.
-- Permintaan GViz awal dari `index.html` telah dihapus agar browser tidak lagi mengambil data operasional langsung dari Google Sheets. Versi aplikasi dan service worker dinaikkan ke `v1.23.37`.
+- Permintaan GViz awal dari `index.html` telah dihapus agar browser tidak lagi mengambil data operasional langsung dari Google Sheets. Versi aplikasi dan service worker dinaikkan ke `v1.23.38` untuk memuat perubahan ini tanpa cache lama.
 - Jika Supabase tidak dapat dibaca saat pertama kali dimuat, aplikasi masih menyediakan data contoh dengan label yang jelas.
 
 ## 8. Verifikasi dan status rilis

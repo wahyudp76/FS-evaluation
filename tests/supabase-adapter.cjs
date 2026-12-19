@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const values = new Map();
 const context = {
-  console, performance, Intl, URLSearchParams, setTimeout, clearTimeout,
+  console, performance, Intl, URL, URLSearchParams, AbortSignal, setTimeout, clearTimeout,
   localStorage: { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value) },
   window: { matchMedia: () => ({ matches: false }), addEventListener() {} },
   document: { addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; } },
@@ -45,4 +45,30 @@ assert.equal(context.parsedIndex[0].engine, 'DEC0004');
 assert.equal(context.parsedIndex[0].date.toISOString().slice(0, 10), '2026-08-20');
 assert.equal(context.parsedIndex[0].solar, 170);
 assert.equal(context.parsedIndex[0].selisih, 3);
-console.log('OK: Supabase views map through existing activity and Index Solar parsers');
+
+// Pagination keeps snapshot filters and overlaps page requests to reduce round trips.
+(async () => {
+const requestedOffsets = [];
+let concurrentRequests = 0;
+let maxConcurrentRequests = 0;
+context.fetch = async input => {
+  const url = new URL(String(input));
+  assert.equal(url.searchParams.get('source_snapshot_id'), 'eq.44');
+  const offset = Number(url.searchParams.get('offset'));
+  requestedOffsets.push(offset);
+  concurrentRequests++;
+  maxConcurrentRequests = Math.max(maxConcurrentRequests, concurrentRequests);
+  await new Promise(resolve => setTimeout(resolve, 2));
+  concurrentRequests--;
+  return {
+    ok: true,
+    json: async () => Array.from({ length: Math.max(0, Math.min(1000, 2501 - offset)) }, (_, i) => ({ source_row_number: offset + i + 2 }))
+  };
+};
+const pages = await run("fetchSupabaseTable('irrigation_activities', 44)");
+assert.equal(pages.length, 2501);
+assert.deepEqual(Array.from(pages, row => row.source_row_number), Array.from({ length: 2501 }, (_, i) => i + 2));
+assert.ok(maxConcurrentRequests > 1, 'page fetches should overlap');
+assert.deepEqual(requestedOffsets, [0, 1000, 2000, 3000, 4000]);
+console.log('OK: Supabase view adapters parse correctly and fetch immutable pages concurrently');
+})().catch(error => { console.error(error); process.exitCode = 1; });
