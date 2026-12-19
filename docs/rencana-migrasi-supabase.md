@@ -1,10 +1,10 @@
 # Rencana Migrasi Data PG2 dari Google Sheets ke Supabase
 
-**Status:** migrasi awal sudah diterapkan di proyek Supabase. Dua snapshot penuh sudah aktif; Edge Function manual sudah diuji dan job harian pukul 01.00 WIB sudah dijadwalkan. Perubahan source web masih berada di branch ini dan perlu uji browser serta deploy web sebelum semua pengguna memakai dashboard Supabase.
+**Status:** dokumen historis untuk percobaan migrasi 19 Desember 2026. Keputusan terbaru: aplikasi web kembali membaca Google Sheets secara langsung dan tidak menggunakan Supabase sebagai backend runtime. Folder `supabase/` dipertahankan sebagai catatan implementasi lama, tetapi tidak lagi dipanggil oleh frontend.
 
 ## 1. Ringkasan kondisi saat ini
 
-- Sebelum migrasi, dashboard membaca sheet `ZPAS637` dan `Index Solar` langsung. Pada branch ini dashboard membaca snapshot Supabase; Google Sheets tetap sumber data utama yang diperbarui manual.
+- Kode frontend terbaru membaca sheet `ZPAS637` dan `Index Solar` langsung melalui endpoint GViz. Google Sheets tetap sumber data utama yang diperbarui manual.
 - Data contoh di repository berisi **17.131** baris `ZPAS637`; ini fixture untuk pengujian, bukan jaminan jumlah data live.
 - Catatan audit live tanggal **13 Desember 2026** menyebut 19.858 record `ZPAS637`. Angka dan agregat dari audit itu hanya baseline historis untuk dibandingkan setelah membaca snapshot baru; bukan angka live per tanggal rencana ini.
 - Proyek Supabase dari tautan pengguna teridentifikasi sebagai `FS-evaluation` (`vtcspvbmlpfmbouzwyfv`), region `ap-southeast-1`, PostgreSQL 17.12, status `ACTIVE_HEALTHY`.

@@ -1,4 +1,6 @@
 // PG2 Irrigation Evaluation Dashboard - ZPAS637
+// v1.23.41 — kembali ke Google Sheets langsung; jalur kritis hanya menunggu CSV utama,
+//            overlay tahun/Operating Time/Index Solar diterapkan setelah dashboard tampil.
 // Auto-sync to Google Sheets ID: 1mhXxr7cfdnS-A_gJ6E4aixGRSzINdGP94orr-2lL45o
 // v1.23.31 — Audit putaran 3: (1) deep link hidup — mengganti/menempel hash (#utilisasi,
 //            #biaya, ...) pada tab yang sudah terbuka kini benar-benar memindahkan tab
@@ -20,16 +22,7 @@
 //            (1 mm air pada 1 Ha = 10 m³), sedangkan skala liter menghasilkan 1.000.000.
 // Updated: sheet ZPAS637 = 38 kolom A..AL (kolom bantu 'R ...' di A + 3 di ujung), parsing berbasis label
 const SPREADSHEET_ID = '1mhXxr7cfdnS-A_gJ6E4aixGRSzINdGP94orr-2lL45o';
-// Dashboard membaca snapshot dari Supabase; tombol Sync memanggil Edge Function yang menarik Sheets.
-const DATA_BACKEND = 'supabase';
-const SUPABASE_URL = 'https://vtcspvbmlpfmbouzwyfv.supabase.co';
-// Publishable key untuk request browser (bukan service-role secret).
-const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_A17AA1snnBFHtLUA-tZ7Pg__dXFNCKu';
-function supabaseHeaders(extra = {}) {
-  // The publishable key identifies the project; Authorization establishes the anon role
-  // for direct REST/Edge Function requests (matching supabase-js client behavior).
-  return { apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`, ...extra };
-}
+// Data dibaca langsung dari Google Sheets GViz; Apps Script hanya dipakai untuk repair terkontrol.
 const SHEET_NAME = 'ZPAS637';
 const GVIZ_BASE = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq`;
 // CSV = sumber data utama (payload ~46% lebih kecil dari JSON gviz)
@@ -126,7 +119,8 @@ const memoStore = new Map();
 let dirtyTabs = new Set(TAB_IDS);    // tab yang perlu render ulang
 let lastMeta = null;                 // {sig, ts, rows}
 let syncTimer = null, syncFailures = 0, isSyncing = false;
-let dataSource = 'live';             // live | cache | sample
+let dataSource = 'live';             // Google Sheets | cache | sample
+let spreadsheetLoadGeneration = 0;   // mencegah overlay lama menimpa hasil sync yang lebih baru
 let filtersUIReady = false;
 // --- sheet "Index Solar" (evaluasi pemakaian solar per engine) ---
 let indexData = [];                  // baris hasil parsing sheet Index Solar
@@ -1435,77 +1429,53 @@ function payloadSignature(csv, dates, index, exact) {
 // Ambil payload (CSV + tanggal) - CSV utama, JSON penuh bila gagal
 async function fetchPayload({ preferCache = false } = {}) {
   if (preferCache) {
-    const [csv, dates, index, exact] = await Promise.all([cacheGet(CSV_URL), cacheGet(datesUrlFor(dateLetter())), cacheGet(INDEX_URL), cacheGet(EXACT_URL)]);
+    const [csv, dates, index, exact] = await Promise.all([
+      cacheGet(CSV_URL), cacheGet(datesUrlFor(dateLetter())), cacheGet(INDEX_URL), cacheGet(EXACT_URL)
+    ]);
     if (csv && csv.length > 1000) {
       const meta = readMeta();
-      // v1.23.21 — PERBAIKAN PENTING (akar masalah "sync tidak mengubah tanggal"):
-      // dulu sig payload cache diambil dari meta.sig (sidik jari unduhan TERAKHIR),
-      // padahal isi cache bisa BERBEDA dari itu (mis. cache tertinggal beberapa hari).
-      // Akibatnya saat Sync mengunduh data baru, sidik jarinya kebetulan sama dengan
-      // meta.sig lama -> dianggap "tidak berubah" -> payload baru DIBUANG dan yang
-      // tampil tetap data basi selamanya. Sekarang sig dihitung dari ISI cache
-      // yang benar-benar dipakai, sehingga data baru selalu terdeteksi berbeda.
-      const sigCache = payloadSignature(csv, dates, index, exact);
-      return { csv, dates, index, exact, sig: sigCache, ts: meta ? meta.ts : Date.now(), fromCache: true };
+      return { csv, dates, index, exact, sig: payloadSignature(csv, dates, index, exact), ts: meta ? meta.ts : Date.now(), fromCache: true };
     }
-    return null;   // cache kosong / belum ada: jangan unduh ulang dari jaringan di sini (sudah ditangani netPromise)
+    return null;
   }
-  // paralel: CSV (sumber utama) + kolom tanggal (~3 KB) + Index Solar (~16 KB).
-  // Kalau index.html sudah memulai unduhan lebih awal, hasilnya dipakai ulang di sini.
-  let csv = null, dates = null, index = null, exact = null;
-  const earlyCsv = window.__pgCsvEarly, earlyDates = window.__pgDatesEarly, earlyIndex = window.__pgIndexEarly;
-  if (earlyCsv || earlyDates || earlyIndex) {
-    // v1.23.21: unduhan awal TIDAK dibatalkan lagi.
-    // Dulu: bila lewat tenggang 45 s, unduhan 6,2 MB di-abort lalu diunduh ULANG dari
-    // nol. Di jaringan lambat (<=500 KB/s) ini berujung dashboard berhenti di
-    // "Syncing..." lebih dari 80 detik, dan bila pengguna menutup aplikasi -> data
-    // baru tidak pernah tersimpan. Sekarang: tunggu lebih sabar (120 s) dan bila
-    // memang belum selesai, biarkan unduhan awal jalan terus (tidak dibatalkan)
-    // sementara satu percobaan ulang dijalankan; mana pun yang siap duluan dipakai.
-    const pakaiAwal = (p, nama) => p ? withTimeout(p, EARLY_GRACE_MS, nama).catch(() => null) : Promise.resolve(null);
-    const [c, d, idx] = await Promise.all([pakaiAwal(earlyCsv, 'csv'), pakaiAwal(earlyDates, 'dates'), pakaiAwal(earlyIndex, 'index')]);
-    csv = c; dates = d; index = idx;
-    window.__pgCsvEarly = null; window.__pgDatesEarly = null; window.__pgIndexEarly = null;   // lepas teks dari memori
+
+  // Hanya CSV ZPAS637 yang wajib untuk menampilkan dashboard utama. Index Solar,
+  // pemetaan tahun, dan nilai Operating Time eksak diambil paralel sebagai overlay:
+  // lambatnya salah satu kueri opsional tidak lagi menahan layar awal.
+  const overlays = {
+    index: fetchText(INDEX_URL, 20000).catch(() => null),
+    dates: fetchText(datesUrlFor(dateLetter()), 15000).catch(() => null),
+    exact: fetchText(EXACT_URL, 20000).then(parseExactColumn).catch(() => null)
+  };
+  let csv = null;
+  const earlyCsv = window.__pgCsvEarly;
+  if (earlyCsv) {
+    csv = await withTimeout(earlyCsv, EARLY_GRACE_MS, 'csv').catch(() => null);
+    window.__pgCsvEarly = null;
   }
-  const indexPromise = index ? Promise.resolve(index) : fetchText(INDEX_URL).catch(() => null);   // ~16 KB, dijalankan paralel
-  // v1.23.16: nilai asli Operating Time (~93 KB setelah dirapikan). Opsional: bila gagal,
-  // dashboard tetap jalan memakai CSV (angka lama, sedikit dibulatkan).
-  const exactPromise = fetchText(EXACT_URL, 20000)
-    .then(t => parseExactColumn(t))
-    .catch(() => null);
-  // v1.23.23 — kolom tanggal hanya DIPAKAI kalau cepat (maks 6 detik).
-  // Query "group by tahun, bulan" dihitung ulang Google untuk seluruh sheet dan
-  // terukur butuh 1,8-5,2 detik; sementara jawabannya sebenarnya sudah ada di CSV
-  // (kolom "R Bulan" + tanggal "25-Nov"), lihat petaTahunDariCsv(). Dulu query ini
-  // ditunggu tanpa batas -> pada koneksi lambat seluruh dashboard tertahan.
-  // Sekarang: tunggu sebentar; bila lewat, dashboard langsung jalan tanpa menggantung,
-  // dan hasil query tetap disimpan ke cache untuk muat berikutnya.
-  const datesWaitMs = 6000;
-  if (!csv) {
-    csv = await fetchText(CSV_URL).catch(() => null);
-  }
-  if (!dates) {
-    let selesai = false;
-    const pDate = fetchText(DATES_URL).then(v => { selesai = true; return v; }).catch(() => { selesai = true; return null; });
-    dates = await withTimeout(pDate, datesWaitMs, 'dates').catch(() => null);
-    if (dates === null && !selesai) {
-      // biarkan unduhan berjalan di latar; hasilnya masuk cache untuk muat berikutnya
-      pDate.then(v => { if (v) cachePut(DATES_URL, v).catch(() => {}); }).catch(() => {});
-      console.info('[data] query tahun-bulan lambat -> memakai kolom bulan dari CSV');
-    }
-  }
-  index = await indexPromise;
-  exact = await exactPromise;
-  const ts = Date.now();
+  if (!csv) csv = await fetchText(CSV_URL, 60000).catch(() => null);
+
   if (csv && csv.length > 1000) {
-    return { csv, dates, index, exact,
-             sig: payloadSignature(csv, dates, index, exact), ts, fromCache: false };
+    // Jika kolom tanggal bergeser, query overlay sesuai posisi header aktual.
+    const detectedDateColumn = csvDateLetter(csv);
+    if (detectedDateColumn) {
+      try { localStorage.setItem('pg2-datecol', detectedDateColumn); } catch (e) {}
+      if (detectedDateColumn !== DATE_COL) {
+        overlays.dates = fetchText(datesUrlFor(detectedDateColumn), 15000).catch(() => null);
+      }
+    }
+    return {
+      csv, dates: null, index: null, exact: null,
+      sig: payloadSignature(csv, null, null, null), ts: Date.now(), fromCache: false,
+      overlays
+    };
   }
-  // CSV bermasalah -> baru ambil JSON gviz penuh (jauh lebih besar, hanya sebagai cadangan)
+
+  // CSV bermasalah -> fallback JSON GViz penuh. Kueri overlay tetap opsional.
   console.warn('[data] CSV gagal, memakai fallback JSON gviz');
-  const json = await fetchText(GVIZ_URL);
-  if (json) return { csv: null, dates, json, sig: fingerprint(json), ts, fromCache: false };
-  throw new Error('Semua sumber data gagal dimuat');
+  const json = await fetchText(GVIZ_URL, 60000);
+  if (json) return { csv: null, dates: null, json, sig: fingerprint(json), ts: Date.now(), fromCache: false, overlays };
+  throw new Error('Semua sumber data Google Sheets gagal dimuat');
 }
 
 // Kompatibilitas: parser lama (dipakai harness/testing) kini memakai parser cepat buildRows()
@@ -6630,7 +6600,7 @@ function setSyncLabel(ts, fromCache) {
   const jam = new Date(ts).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
   // v1.23.21: data contoh harus diberi label 'contoh' walau dimuat dari cache lokal,
   // supaya tidak tertukar dengan data spreadsheet sungguhan.
-  const src = dataSource === 'sample' ? 'contoh' : (dataSource === 'supabase' ? (fromCache ? 'Supabase cache' : 'Supabase') : (fromCache ? 'cache' : 'live'));
+  const src = dataSource === 'sample' ? 'contoh' : (fromCache ? 'cache' : 'Google Sheets');
   // v1.23.21: sertakan TANGGAL DATA TERAKHIR. Dulu label hanya "Sync 13.05 • 19.273
   // records" sehingga pengguna tidak tahu sampai tanggal berapa data yang tampil.
   const tgl = rawDataMaxDate
@@ -6666,7 +6636,6 @@ async function pulihkanData(manual = true) {
       const names = await caches.keys();
       await Promise.all(names.filter((n) => n.startsWith('pg2-data') || n.startsWith('pg2-irrigation') || n.startsWith('pg2-runtime')).map((n) => caches.delete(n)));
     } catch (e) { console.debug('[pulih] hapus cache gagal', e && e.message); }
-    await clearSupabaseSnapshotCache();
     // 2) lepas service worker lama supaya berkas terbaru benar-benar diambil
     try {
       const regs = await navigator.serviceWorker.getRegistrations();
@@ -6717,338 +6686,15 @@ function applyPayload(payload, { fromCache = false } = {}) {
   console.debug('[data] siap dalam', Math.round(performance.now() - t0), 'ms (', fromCache ? 'cache' : 'jaringan', ')');
 }
 
-// Kalau kolom "Date" di sheet tidak lagi di kolom B, ambil ulang overlay tanggal memakai huruf
-// kolom yang benar (dibaca dari header CSV) supaya dashboard tidak jatuh ke data contoh.
-async function fixDatesColumn(payload) {
-  if (!payload || !payload.csv) return;
-  const letter = csvDateLetter(payload.csv);
-  if (letter) { try { localStorage.setItem('pg2-datecol', letter); } catch (e) {} }
-  if (!letter || letter === DATE_COL) return;
-  payload.datesKey = datesUrlFor(letter);
-  const t = await fetchText(payload.datesKey).catch(() => null);
-  if (t) { payload.dates = t; console.warn('[data] kolom Date ada di kolom ' + letter + ' (bukan ' + DATE_COL + ') — overlay tanggal disesuaikan'); }
-}
-
-// Adapter Supabase -> bentuk CSV lama agar parser, audit kualitas, dan model KPI tetap dipakai.
-const SUPABASE_ACTIVITIES_TABLE = 'irrigation_activities';
-const SUPABASE_INDEX_TABLE = 'solar_index';
-const SUPABASE_PAGE_SIZE = 1000;
-const SUPABASE_PAGE_CONCURRENCY = 4;
-const SUPABASE_CACHE_DB = 'pg2-supabase-snapshot-v1';
-const SUPABASE_CACHE_STORE = 'snapshots';
-// v2 ignores pre-fix CSV caches that serialized numeric JSON with decimal dots.
-const SUPABASE_CACHE_KEY = 'latest-v2';
-function openSupabaseCache() {
-  if (typeof indexedDB === 'undefined') return Promise.reject(new Error('indexeddb_unavailable'));
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(SUPABASE_CACHE_DB, 1);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(SUPABASE_CACHE_STORE)) db.createObjectStore(SUPABASE_CACHE_STORE, { keyPath: 'key' });
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error('indexeddb_open_failed'));
-    request.onblocked = () => reject(new Error('indexeddb_open_blocked'));
-  });
-}
-async function readSupabaseSnapshotCache() {
-  const db = await openSupabaseCache();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(SUPABASE_CACHE_STORE, 'readonly');
-    const request = tx.objectStore(SUPABASE_CACHE_STORE).get(SUPABASE_CACHE_KEY);
-    request.onsuccess = () => resolve(request.result || null);
-    request.onerror = () => reject(request.error || new Error('indexeddb_read_failed'));
-    tx.oncomplete = () => db.close();
-    tx.onerror = () => { db.close(); reject(tx.error || new Error('indexeddb_read_failed')); };
-  });
-}
-async function writeSupabaseSnapshotCache(entry) {
-  const db = await openSupabaseCache();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(SUPABASE_CACHE_STORE, 'readwrite');
-    const store = tx.objectStore(SUPABASE_CACHE_STORE);
-    const current = store.get(SUPABASE_CACHE_KEY);
-    current.onsuccess = () => {
-      if (current.result?.ts > entry.ts) return; // don't let a slower tab replace a newer snapshot
-      store.put({ ...entry, key: SUPABASE_CACHE_KEY, cachedAt: Date.now() });
-    };
-    current.onerror = () => tx.abort();
-    tx.oncomplete = () => { db.close(); resolve(true); };
-    tx.onerror = () => { db.close(); reject(tx.error || new Error('indexeddb_write_failed')); };
-    tx.onabort = () => { db.close(); reject(tx.error || new Error('indexeddb_write_aborted')); };
-  });
-}
-async function clearSupabaseSnapshotCache() {
-  try {
-    const db = await openSupabaseCache();
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(SUPABASE_CACHE_STORE, 'readwrite');
-      tx.objectStore(SUPABASE_CACHE_STORE).clear();
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error || new Error('indexeddb_clear_failed'));
-    });
-    db.close();
-  } catch (error) { console.debug('[supabase-cache] clear skipped', error?.message || error); }
-}
-function csvSerializeValue(value) {
-  if (value === null || value === undefined) return '';
-  const text = String(value);
-  return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
-}
-// Supabase returns numeric JSON values, while the legacy CSV parser expects the
-// spreadsheet's id-ID decimal convention. Keep decimal numbers comma-formatted so
-// toNumFast does not mistake them for malformed sheet text or parse them as thousands.
-const SUPABASE_NUMBER_FORMAT = new Intl.NumberFormat('id-ID', { useGrouping: false, maximumSignificantDigits: 17 });
-function csvSerializeSupabaseValue(value) {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    const text = String(value);
-    // Preserve the exact shortest JS representation for ordinary values; use Intl
-    // only for exponent notation, which the legacy parser does not understand.
-    value = /[eE]/.test(text) ? SUPABASE_NUMBER_FORMAT.format(value) : text.replace('.', ',');
-  }
-  return csvSerializeValue(value);
-}
-function isoToUsDate(value) {
-  const m = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  return m ? `${m[2]}/${m[3]}/${m[1]}` : (value || '');
-}
-async function fetchSupabasePage(table, snapshotId, startRowNumber) {
-  const startedAt = performance.now();
-  const url = new URL(`${SUPABASE_URL}/rest/v1/${table}`);
-  const columns = table === SUPABASE_ACTIVITIES_TABLE
-    ? 'source_row_number,month_label,activity_date,wilayah,lokasi,engine_code,irigator_code,jenis_irigator,plan_time_hours,area_ha,average_speed,spray_thickness,prepare_hours,operating_hours,waiting_hours,repair_hours,down_hours,standby_hours,off_hours,total_operating_hours,total_available_hours,total_time_hours,availability_pct,utilization_pct,water_m3,diesel_liters,diesel_cost,labor_cost,equipment_cost,total_cost,cost_per_ha,kwh,ha_per_day,ha_per_hour,diesel_liters_per_hour,diesel_liters_per_ha,jenis_engine,source_lokasi,source_irigator,power_engine'
-    : 'source_row_number,engine_code,jenis_engine,activity_date,wilayah,lokasi,irigator_code,jenis_irigator,diesel_liters,operating_hours,liters_per_hour_sheet,calibration_liters_per_hour,justification_sheet,deviation_liters_per_hour_sheet,difference_text,reason_text';
-  url.searchParams.set('select', columns);
-  url.searchParams.set('order', 'source_row_number.asc');
-  url.searchParams.set('source_snapshot_id', `eq.${snapshotId}`);
-  // Use indexed key ranges instead of OFFSET: large offsets on this computed view time out.
-  url.searchParams.append('source_row_number', `gte.${startRowNumber}`);
-  url.searchParams.append('source_row_number', `lt.${startRowNumber + SUPABASE_PAGE_SIZE}`);
-  url.searchParams.set('limit', String(SUPABASE_PAGE_SIZE));
-  let response;
-  try {
-    response = await fetch(url, {
-      cache: 'no-store',
-      headers: supabaseHeaders({ Accept: 'application/json' }),
-      signal: AbortSignal.timeout ? AbortSignal.timeout(45000) : undefined
-    });
-  } catch (error) {
-    console.error('[supabase-load] page request failed', { table, snapshotId, startRowNumber, elapsedMs: Math.round(performance.now() - startedAt), error: error?.message || String(error) });
-    throw error;
-  }
-  if (!response.ok) {
-    let detail = null;
-    try { detail = await response.clone().json(); } catch (e) {}
-    console.error('[supabase-load] page response failed', { table, snapshotId, startRowNumber, status: response.status, code: detail?.code || null, message: String(detail?.message || '').slice(0, 180), elapsedMs: Math.round(performance.now() - startedAt) });
-    throw new Error(`Supabase ${table}: HTTP ${response.status}${detail?.code ? ` (${detail.code})` : ''}`);
-  }
-  const page = await response.json();
-  if (!Array.isArray(page)) throw new Error(`Respons Supabase ${table} tidak valid`);
-  console.debug('[supabase-load] page', { table, startRowNumber, rows: page.length, elapsedMs: Math.round(performance.now() - startedAt) });
-  return page;
-}
-async function fetchSupabaseTable(table, snapshotId) {
-  const all = [];
-  let pageIndex = 0;
-  // Source row numbers are assigned sequentially when a full snapshot is staged.
-  // Key ranges use the composite (snapshot_id, source_row_number) index and avoid
-  // the increasingly expensive OFFSET scan that timed out around page 7.
-  let page = await fetchSupabasePage(table, snapshotId, 2);
-  all.push(...page);
-  if (page.length < SUPABASE_PAGE_SIZE) return all;
-  pageIndex++;
-
-  // Immutable snapshot ranges are disjoint, so adjacent ranges remain safe in parallel.
-  while (page.length === SUPABASE_PAGE_SIZE) {
-    const starts = Array.from({ length: SUPABASE_PAGE_CONCURRENCY }, (_, i) => 2 + (pageIndex + i) * SUPABASE_PAGE_SIZE);
-    const pages = await Promise.all(starts.map((startRow) => fetchSupabasePage(table, snapshotId, startRow)));
-    for (let i = 0; i < pages.length; i++) {
-      page = pages[i];
-      all.push(...page);
-      pageIndex++;
-      if (page.length < SUPABASE_PAGE_SIZE) return all;
-    }
-  }
-  return all;
-}
-async function fetchSupabaseSyncStatus() {
-  const startedAt = performance.now();
-  const url = `${SUPABASE_URL}/rest/v1/irrigation_sync_status?select=*&limit=1`;
-  const response = await fetch(url, { cache: 'no-store', headers: supabaseHeaders({ Accept: 'application/json' }), signal: AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined });
-  if (!response.ok) {
-    let detail = null;
-    try { detail = await response.clone().json(); } catch (e) {}
-    console.error('[supabase-load] status response failed', {
-      status: response.status, code: detail?.code || null,
-      message: String(detail?.message || '').slice(0, 180),
-      elapsedMs: Math.round(performance.now() - startedAt)
-    });
-    throw new Error(`Status Supabase: HTTP ${response.status}${detail?.code ? ` (${detail.code})` : ''}`);
-  }
-  const rows = await response.json();
-  console.debug('[supabase-load] status', { elapsedMs: Math.round(performance.now() - startedAt) });
-  return Array.isArray(rows) ? rows[0] || null : null;
-}
-async function fetchSupabaseSummary(snapshotId) {
-  const url = new URL(`${SUPABASE_URL}/rest/v1/irrigation_dashboard_summary`);
-  url.searchParams.set('select', '*');
-  url.searchParams.set('source_snapshot_id', `eq.${snapshotId}`);
-  url.searchParams.set('limit', '1');
-  const response = await fetch(url, { cache: 'no-store', headers: supabaseHeaders({ Accept: 'application/json' }), signal: AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined });
-  if (!response.ok) throw new Error(`Ringkasan Supabase: HTTP ${response.status}`);
-  const rows = await response.json();
-  return Array.isArray(rows) ? rows[0] || null : null;
-}
-function showSupabaseLoadSummary(summary) {
-  const target = document.querySelector('[data-load-summary]');
-  if (!target || !summary) return;
-  target.textContent = `${formatInt(Number(summary.activity_count) || 0)} aktivitas · ${formatNumber(Number(summary.total_area_ha) || 0, 2)} Ha · ${formatInt(Number(summary.total_diesel_liters) || 0)} L solar. Memuat detail…`;
-  target.classList.remove('hidden');
-}
-function activitiesToCsv(items) {
-  const columns = [
-    ['R Bulan','month_label'],['Date','activity_date'],['Wilayah','wilayah'],['Lokasi','lokasi'],['Engine','engine_code'],
-    ['Irigator','irigator_code'],['Jenis Irigator','jenis_irigator'],['Plan Time','plan_time_hours'],['Luas Siram','area_ha'],
-    ['Kecepatan Rata-rata','average_speed'],['Tebal Siram','spray_thickness'],['Prepare Time','prepare_hours'],
-    ['Operating Time','operating_hours'],['Waiting Time','waiting_hours'],['Repair','repair_hours'],['Down Time','down_hours'],
-    ['Standby','standby_hours'],['Off Time','off_hours'],['Tot, Oper, Time','total_operating_hours'],['Total Avail','total_available_hours'],
-    ['Total Time','total_time_hours'],['% Availability','availability_pct'],['% Utilization','utilization_pct'],['Air','water_m3'],
-    ['Solar Terpakai (ltr)','diesel_liters'],['Biaya Solar (Std)','diesel_cost'],['Biaya Upah','labor_cost'],['Biaya Alat','equipment_cost'],
-    ['Biaya Total','total_cost'],['Rp/Ha','cost_per_ha'],['Kosumsi kWh','kwh'],['Ha/Hari','ha_per_day'],['Ha/Jam','ha_per_hour'],
-    ['Ltr/Jam','diesel_liters_per_hour'],['Ltr/Ha','diesel_liters_per_ha'],['Jenis Engine','jenis_engine'],['R Lokasi','source_lokasi'],
-    ['R Irigator','source_irigator'],['Power Engine','power_engine']
-  ];
-  return [columns.map(([label]) => csvSerializeValue(label)).join(','), ...items.map(row => columns.map(([, key]) => csvSerializeSupabaseValue(row[key])).join(','))].join('\n');
-}
-function solarIndexToCsv(items) {
-  const columns = [
-    ['Kode Engine','engine_code'],['Jenis Engine','jenis_engine'],['Tanggal Siram','activity_date'],['Wilayah','wilayah'],
-    ['Lokasi','lokasi'],['Kode Irrigator','irigator_code'],['Jenis Irrigator','jenis_irigator'],['Pemakaian Solar','diesel_liters'],
-    ['Jam Operaton','operating_hours'],['Liter/jam','liters_per_hour_sheet'],['Kalibrasi','calibration_liters_per_hour'],
-    ['Justifikasi','justification_sheet'],['Deviasi L/jam','deviation_liters_per_hour_sheet'],['Selisih','difference_text'],['Reason','reason_text']
-  ];
-  return [columns.map(([label]) => csvSerializeValue(label)).join(','), ...items.map(row => columns.map(([, key]) => {
-    const value = key === 'activity_date' ? isoToUsDate(row[key]) : row[key];
-    return csvSerializeSupabaseValue(value);
-  }).join(','))].join('\n');
-}
-async function triggerSupabaseSync() {
-  const response = await fetch(`${SUPABASE_URL}/functions/v1/irrigation-sync`, {
-    method: 'POST', cache: 'no-store',
-    headers: supabaseHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ trigger: 'manual' }),
-    signal: AbortSignal.timeout ? AbortSignal.timeout(150000) : undefined
-  });
-  let result = {};
-  try { result = await response.json(); } catch (e) {}
-  if (response.status === 429 || response.status === 409) {
-    const sisa = Math.max(1, Math.ceil(Number(result.retry_after_seconds || 300) / 60));
-    showToast(response.status === 429 ? `Sync dibatasi. Coba lagi sekitar ${sisa} menit.` : 'Sync sedang berjalan. Dashboard memuat snapshot terakhir.', 'warn', 6500);
-    return { accepted: false, result };
-  }
-  if (!response.ok || result.status !== 'promoted') throw new Error(`Sync Supabase gagal (${result.error_code || response.status})`);
-  const durasi = Number(result.timings_ms?.total);
-  const durasiLabel = Number.isFinite(durasi) && durasi > 0 ? ` dalam ${(durasi / 1000).toFixed(1)} dtk` : '';
-  showToast(`Sync selesai${durasiLabel} — ${formatInt(Number(result.activity_rows) || 0)} aktivitas diperbarui`, 'success', 5000);
-  return { accepted: true, result };
-}
-async function loadDataFromSupabase({ manual = false, silent = false } = {}) {
-  if (isSyncing) { if (manual) showToast('Sinkronisasi sedang berjalan…', 'info', 2500); return; }
-  isSyncing = true;
-  const loadStartedAt = performance.now();
-  const first = rawData.length === 0;
-  const overlay = $('#loadingOverlay');
-  if (first && !silent && overlay) overlay.style.display = 'flex';
-  const btn = manual ? $('#btnSync') : null;
-  if (btn) { btn.innerHTML = '<i data-lucide="loader-2" class="h-4 w-4 animate-spin"></i> Syncing'; refreshIcons(); }
-  let usedSnapshotCache = false;
-  try {
-    // Warm the UI from the last good local snapshot while the status request checks for a newer ID.
-    if (first && !manual) {
-      try {
-        const cached = await readSupabaseSnapshotCache();
-        if (cached?.activityCsv && cached?.signature && rawData.length === 0) {
-          dataSource = 'supabase';
-          applyPayload({ csv: cached.activityCsv, dates: null, exact: null, index: cached.indexCsv || null, sig: cached.signature, ts: cached.ts || Date.now() }, { fromCache: true });
-          usedSnapshotCache = true;
-          console.info('[supabase-load] restored last-good snapshot from IndexedDB', { rows: rawData.length, elapsedMs: Math.round(performance.now() - loadStartedAt) });
-        }
-      } catch (cacheError) {
-        console.warn('[supabase-cache] restore failed; fetching from network', cacheError?.message || cacheError);
-      }
-    }
-    if (manual) {
-      // Tombol hanya memicu backend; Sheets tetap sumber utama dan browser tidak punya kredensial tulis.
-      try { await triggerSupabaseSync(); }
-      catch (syncError) { showToast(esc(syncError.message || 'Sync gagal') + ' — memuat snapshot Supabase terakhir', 'warn', 7000); }
-    }
-    const status = await fetchSupabaseSyncStatus();
-    if (!status?.active_activity_snapshot_id || !status?.active_index_snapshot_id) throw new Error('Snapshot Supabase belum tersedia');
-    const activitySnapshot = status.active_activity_snapshot_id;
-    const indexSnapshot = status.active_index_snapshot_id;
-    const signature = `supabase:${activitySnapshot}:${indexSnapshot}`;
-    dataSource = 'supabase';
-    // The 5-minute heartbeat only checks for a new promoted snapshot. Avoid downloading
-    // ~20k unchanged rows again when both active snapshot IDs are identical.
-    if (signature === appliedSig && rawData.length) {
-      setSyncLabel(status?.last_success_at ? new Date(status.last_success_at).getTime() : Date.now(), usedSnapshotCache);
-      console.info('[supabase-load] unchanged snapshot; skipped row downloads', { signature, elapsedMs: Math.round(performance.now() - loadStartedAt) });
-      return;
-    }
-    // Fetch the compact server-side rollup first so the loading overlay can show true snapshot totals.
-    fetchSupabaseSummary(activitySnapshot)
-      .then((summary) => { if (first && overlay) showSupabaseLoadSummary(summary); })
-      .catch((summaryError) => { console.warn('[supabase-summary] unavailable; continuing with detail rows', summaryError?.message || summaryError); });
-    // Pin both tables to the status snapshot IDs so parallel pagination cannot mix runs.
-    const [activities, solarIndex] = await Promise.all([
-      fetchSupabaseTable(SUPABASE_ACTIVITIES_TABLE, activitySnapshot),
-      fetchSupabaseTable(SUPABASE_INDEX_TABLE, indexSnapshot)
-    ]);
-    if (!activities.length) throw new Error('Snapshot Supabase belum tersedia');
-    const activityCsv = activitiesToCsv(activities);
-    const indexCsv = solarIndex.length ? solarIndexToCsv(solarIndex) : null;
-    const timestamp = status?.last_success_at ? new Date(status.last_success_at).getTime() : Date.now();
-    applyPayload({ csv: activityCsv, dates: null, exact: null, index: indexCsv, sig: signature, ts: timestamp });
-    // Cache only a fully parsed/promoted snapshot. Storage failure must not block the live UI.
-    writeSupabaseSnapshotCache({ signature, activitySnapshot, indexSnapshot, activityCsv, indexCsv, ts: timestamp })
-      .catch((cacheError) => console.warn('[supabase-cache] write failed', cacheError?.message || cacheError));
-    console.info('[supabase-load] snapshot loaded', { signature, activityRows: activities.length, indexRows: solarIndex.length, elapsedMs: Math.round(performance.now() - loadStartedAt) });
-    if (!first && !silent && !manual) showToast(`Snapshot Supabase diperbarui — ${formatInt(rawData.length)} records`, 'success', 4000);
-  } catch (error) {
-    console.error('[supabase-load] failed', { elapsedMs: Math.round(performance.now() - loadStartedAt), message: error?.message || String(error), name: error?.name || 'Error' });
-    if (first && rawData.length === 0) {
-      try {
-        const [csv, indexCsv] = await Promise.all([fetchText(SAMPLE_URL), fetchText(SAMPLE_INDEX_URL).catch(() => null)]);
-        dataSource = 'sample';
-        applyPayload({ csv, dates: null, exact: null, index: indexCsv, sig: 'sample', ts: Date.now() }, { fromCache: true });
-        showToast(`Supabase gagal dimuat (${esc(error.message || 'jaringan')}). Data contoh ditampilkan.`, 'warn', 12000);
-      } catch (sampleError) {
-        if (overlay) {
-          overlay.style.display = 'flex';
-          overlay.innerHTML = `<div class="text-center p-6 max-w-[420px]"><div class="mt-4 text-[13px] font-medium text-slate-900">Gagal memuat data Supabase</div><div class="mt-1 text-[11px] text-slate-500">${esc(error.message || 'Supabase tidak dapat dihubungi')}</div><button id="btnRetryLoadSupabase" class="mt-4 rounded-full bg-slate-900 px-4 py-2 text-[12px] font-medium text-white">Coba lagi</button></div>`;
-          const retry = $('#btnRetryLoadSupabase');
-          if (retry) retry.addEventListener('click', () => loadData({ manual: true }));
-        }
-      }
-    } else {
-      showToast(`Snapshot Supabase belum diperbarui (${esc(error.message || 'jaringan')}). Data terakhir tetap ditampilkan.`, 'warn', 9000);
-    }
-  } finally {
-    isSyncing = false;
-    if (overlay && rawData.length) overlay.style.display = 'none';
-    if (btn) { btn.innerHTML = '<i data-lucide="refresh-cw" class="h-4 w-4"></i> Sync'; refreshIcons(); }
-  }
-}
-
 async function loadData(opts = {}) {
   const parsedOpts = (typeof opts === 'boolean') ? { manual: opts } : opts;
-  if (DATA_BACKEND === 'supabase') return loadDataFromSupabase(parsedOpts);
   const { manual = false, silent = false } = parsedOpts;
   if (isSyncing) {                     // hindari dua unduhan spreadsheet bersamaan
     if (manual) showToast('Sinkronisasi sedang berjalan…', 'info', 2500);
     return;
   }
   isSyncing = true;
+  const loadGeneration = ++spreadsheetLoadGeneration;
   const first = rawData.length === 0;
   const overlay = $('#loadingOverlay');
   if (overlay && first && !silent) overlay.style.display = 'flex';
@@ -7056,6 +6702,7 @@ async function loadData(opts = {}) {
     const btn = $('#btnSync');
     if (btn) { btn.innerHTML = '<i data-lucide="loader-2" class="h-4 w-4 animate-spin"></i> Syncing'; refreshIcons(); }
   }
+  let warmOverlays = null;
   try {
     const firstLoad = (rawData.length === 0);
     // v1.23.21: beri tahu pengguna bila unduhan lama. Dulu layar hanya diam di
@@ -7104,6 +6751,7 @@ async function loadData(opts = {}) {
         console.debug('[data] cache dibaca dalam', Math.round(performance.now() - tCache), 'ms');
         // hanya dipakai kalau memang belum ada data tampil (jangan menimpa data jaringan yang lebih baru)
         if (cached && cached.fromCache && rawData.length === 0) {
+          warmOverlays = { dates: cached.dates, exact: cached.exact, index: cached.index };
           dataSource = 'cache';
           applyPayload(cached, { fromCache: true });
           overlay.style.display = 'none';
@@ -7113,8 +6761,18 @@ async function loadData(opts = {}) {
     // 2) Data terbaru dari spreadsheet
     const payload = await netPromise;
     if (probePromise) { try { _pendingProbe = await probePromise; } catch (e) {} probePromise = null; }
-    await fixDatesColumn(payload);
+    const backgroundOverlays = payload.overlays || null;
+    payload.overlays = null;
+    // Cache lokal memberi parser data tanggal/angka eksak lebih dulu; overlay yang baru
+    // diunduh akan menggantikannya di belakang bila spreadsheet memang berubah.
+    if (warmOverlays) {
+      if (!payload.dates) payload.dates = warmOverlays.dates;
+      if (!payload.exact) payload.exact = warmOverlays.exact;
+      if (!payload.index) payload.index = warmOverlays.index;
+    }
     if (payload.csv) payload.sig = payloadSignature(payload.csv, payload.dates, payload.index, payload.exact);
+    const backgroundCsv = payload.csv;
+    const latestOverlays = { dates: payload.dates, exact: payload.exact, index: payload.index };
     const changed = payload.sig !== appliedSig;
     if (changed) {
       dataSource = 'live';
@@ -7144,6 +6802,43 @@ async function loadData(opts = {}) {
       }
     }
     syncFailures = 0;
+    if (backgroundOverlays) {
+      // Index Solar dirender begitu siap, tanpa menunggu overlay tanggal/angka.
+      Promise.resolve(backgroundOverlays.index).then((indexCsv) => {
+        if (!indexCsv || loadGeneration !== spreadsheetLoadGeneration) return;
+        cachePut(INDEX_URL, indexCsv);
+        latestOverlays.index = indexCsv;
+        try {
+          indexData = parseIndexSolar(indexCsv);
+          indexVersion++;
+          const signature = payloadSignature(backgroundCsv || '', latestOverlays.dates, indexCsv, latestOverlays.exact);
+          appliedSig = signature;
+          if (lastMeta) { lastMeta = { ...lastMeta, sig: signature }; writeMeta(lastMeta); }
+          if (currentTab === 'indexsolar') renderIndexSolar();
+        } catch (overlayError) { console.warn('[index solar] overlay gagal diproses', overlayError); }
+      }).catch(() => {});
+
+      // Overlay tanggal dan Operating Time bisa mahal. Terapkan setelah dua-duanya
+      // selesai supaya dataset hanya diparse ulang sekali, dan abaikan hasil sync lama.
+      Promise.all([backgroundOverlays.dates, backgroundOverlays.exact]).then(([dates, exact]) => {
+        if (loadGeneration !== spreadsheetLoadGeneration || (!dates && !exact) || !backgroundCsv) return;
+        if (dates) cachePut(datesUrlFor(dateLetter()), dates);
+        if (exact) cachePut(EXACT_URL, exact);
+        latestOverlays.dates = dates || latestOverlays.dates;
+        latestOverlays.exact = exact || latestOverlays.exact;
+        const corrected = {
+          csv: backgroundCsv, dates: latestOverlays.dates || null,
+          exact: latestOverlays.exact || null, index: latestOverlays.index || null,
+          sig: payloadSignature(backgroundCsv, latestOverlays.dates, latestOverlays.index, latestOverlays.exact),
+          ts: Date.now(), probe: _pendingProbe
+        };
+        if (corrected.sig !== appliedSig) {
+          dataSource = 'live';
+          applyPayload(corrected);
+          console.info('[data] overlay spreadsheet diterapkan di latar');
+        }
+      }).catch((overlayError) => console.debug('[data] overlay opsional gagal', overlayError?.message || overlayError));
+    }
   } catch (e) {
     console.error('[sync]', e);
     syncFailures++;
