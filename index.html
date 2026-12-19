@@ -11,7 +11,7 @@
          Badge header, label Live Sync, dan nomor cache service worker otomatis ikut.
          Dulu versi diketik manual di 4 tempat dan sempat tertinggal (app.js?v=1.23.23
          padahal aplikasi sudah v1.23.27, selisih 4 rilis). -->
-    <meta name="app-version" content="v1.23.40">
+    <meta name="app-version" content="v1.23.41">
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
@@ -34,8 +34,7 @@
     <meta name="apple-mobile-web-app-title" content="PG2 Irrigation">
     <meta name="application-name" content="PG2 Irrigation">
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-    <!-- Preload aplikasi dashboard. Data operasional dimuat dari snapshot Supabase; browser
-         tidak membuka Google Sheets secara langsung. -->
+    <!-- Preload aplikasi dashboard. Data operasional dibaca langsung dari Google Sheets GViz. -->
     <link rel="preload" href="./app.js?v=1.23.40" as="script" crossorigin>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -473,7 +472,7 @@
                             <span class="inline-flex min-w-0 items-center gap-1.5 truncate rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700 ring-1 ring-emerald-600/20">
                                 <span class="h-1.5 w-1.5 flex-shrink-0 animate-pulse rounded-full bg-emerald-500"></span><span class="truncate">ZPAS637 LIVE</span>
                             </span>
-                            <span data-app-version class="inline-flex items-center rounded-full bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-white shadow-xs">v1.23.40</span>
+                            <span data-app-version class="inline-flex items-center rounded-full bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-white shadow-xs">v1.23.41</span>
                             <span class="hidden sm:inline">•</span>
                             <span id="lastSync" class="hidden min-w-0 truncate sm:inline">Syncing...</span>
                             
@@ -1656,7 +1655,7 @@
         <div class="text-center">
             <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-emerald-700 shadow-soft animate-pulse"><img src="./assets/logo-white-192.png" alt="" width="30" height="30" class="h-[30px] w-[30px] object-contain"></div>
             <div class="mt-4 text-[13px] font-medium text-slate-900">Memuat data irigasi PG2...</div>
-            <div class="mt-1 text-[11px] text-slate-500">Memuat snapshot Supabase dari Google Sheets</div>
+            <div class="mt-1 text-[11px] text-slate-500">Mengambil data terbaru dari Google Sheets</div>
             <div data-load-summary class="mt-2 hidden text-[11px] font-medium text-emerald-700" aria-live="polite"></div>
             <div class="mt-4 h-1 w-32 overflow-hidden rounded-full bg-slate-100 mx-auto"><div class="h-full w-1/2 animate-[shimmer_1s_infinite] rounded-full bg-emerald-500"></div></div>
         </div>
