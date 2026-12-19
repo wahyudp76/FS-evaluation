@@ -50,6 +50,28 @@ for (const shortcut of manifest.shortcuts || []) {
   assert.ok(html.includes('id="tabbtn-' + hash + '"'), `shortcut ${shortcut.name} has invalid tab hash: ${hash}`);
 }
 console.log('OK: PWA shortcuts target existing dashboard tabs');
+// Scroll-to-top control appears after scrolling and honors reduced-motion preferences.
+const topState = { visible:false, attributes:{}, handlers:{} };
+const topButton = {
+  classList:{ toggle(name,value){ if(name==='is-visible') topState.visible=value; } },
+  setAttribute(name,value){ topState.attributes[name]=value; },
+  addEventListener(name,handler){ topState.handlers[name]=handler; }, tabIndex:-1
+};
+context.document.getElementById = id => id === 'scrollToTopBtn' ? topButton : null;
+let pendingFrames=[], scrollHandler=null, scrollRequest=null, reduceMotion=false;
+Object.assign(context.window,{
+  scrollY:0, requestAnimationFrame:cb=>{pendingFrames.push(cb);return pendingFrames.length;},
+  addEventListener:(name,handler)=>{if(name==='scroll')scrollHandler=handler;},
+  scrollTo:options=>{scrollRequest=options;},
+  matchMedia:()=>({matches:reduceMotion})
+});
+run('initScrollToTop()');
+assert.equal(topState.visible,false); assert.equal(topButton.tabIndex,-1);
+context.window.scrollY=500; scrollHandler(); pendingFrames.shift()();
+assert.equal(topState.visible,true); assert.equal(topState.attributes['aria-hidden'],'false'); assert.equal(topButton.tabIndex,0);
+topState.handlers.click(); assert.deepEqual(JSON.parse(JSON.stringify(scrollRequest)),{top:0,behavior:'smooth'});
+reduceMotion=true; topState.handlers.click(); assert.equal(scrollRequest.behavior,'auto');
+console.log('OK: scroll-to-top visibility, activation, and reduced-motion behavior');
 // Compare the full bundled CSV with an independent Python CSV reader. This checks
 // fixture parity, not the live spreadsheet or the optional unrounded JSON overlay.
 const {execFileSync} = require('node:child_process');

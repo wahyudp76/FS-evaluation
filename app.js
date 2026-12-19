@@ -1,5 +1,5 @@
 // PG2 Irrigation Evaluation Dashboard - ZPAS637
-// v1.23.42 — audit UI: status sumber akurat, kolom tabel dapat disortir, dan PWA links valid; jalur kritis hanya menunggu CSV utama,
+// v1.23.43 — tombol kembali ke atas yang aksesibel, responsif, dan ramah reduced-motion; jalur kritis hanya menunggu CSV utama,
 //            overlay tahun/Operating Time/Index Solar diterapkan setelah dashboard tampil.
 // Auto-sync to Google Sheets ID: 1mhXxr7cfdnS-A_gJ6E4aixGRSzINdGP94orr-2lL45o
 // v1.23.31 — Audit putaran 3: (1) deep link hidup — mengganti/menempel hash (#utilisasi,
@@ -7687,8 +7687,30 @@ function bukaKonsolRepair() {
   window.open(REPAIR_PAGE_URL, '_blank', 'noopener,noreferrer');
 }
 
+function initScrollToTop() {
+  const button = document.getElementById('scrollToTopBtn');
+  if (!button) return;
+  let frame = 0;
+  const updateVisibility = () => {
+    const visible = window.scrollY > 320;
+    button.classList.toggle('is-visible', visible);
+    button.setAttribute('aria-hidden', visible ? 'false' : 'true');
+    button.tabIndex = visible ? 0 : -1;
+  };
+  button.addEventListener('click', () => {
+    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+  });
+  window.addEventListener('scroll', () => {
+    if (frame) return;
+    frame = window.requestAnimationFrame(() => { frame = 0; updateVisibility(); });
+  }, { passive: true });
+  updateVisibility();
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   syncHeaderOffset();
+  initScrollToTop();
   // Tombol "lihat detail" berbasis atribut (pengganti onclick inline, karena skrip
   // berjalan sebagai ES module sehingga fungsinya tidak ada di window).
   document.addEventListener('click', (e) => {
