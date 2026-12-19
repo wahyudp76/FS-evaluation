@@ -20,6 +20,11 @@
 //            (1 mm air pada 1 Ha = 10 m³), sedangkan skala liter menghasilkan 1.000.000.
 // Updated: sheet ZPAS637 = 38 kolom A..AL (kolom bantu 'R ...' di A + 3 di ujung), parsing berbasis label
 const SPREADSHEET_ID = '1mhXxr7cfdnS-A_gJ6E4aixGRSzINdGP94orr-2lL45o';
+// Dashboard membaca snapshot dari Supabase; tombol Sync memanggil Edge Function yang menarik Sheets.
+const DATA_BACKEND = 'supabase';
+const SUPABASE_URL = 'https://vtcspvbmlpfmbouzwyfv.supabase.co';
+// Publishable key untuk request browser (bukan service-role secret).
+const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_A17AA1snnBFHtLUA-tZ7Pg__dXFNCKu';
 const SHEET_NAME = 'ZPAS637';
 const GVIZ_BASE = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq`;
 // CSV = sumber data utama (payload ~46% lebih kecil dari JSON gviz)
@@ -6620,7 +6625,7 @@ function setSyncLabel(ts, fromCache) {
   const jam = new Date(ts).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
   // v1.23.21: data contoh harus diberi label 'contoh' walau dimuat dari cache lokal,
   // supaya tidak tertukar dengan data spreadsheet sungguhan.
-  const src = dataSource === 'sample' ? 'contoh' : (fromCache ? 'cache' : 'live');
+  const src = dataSource === 'sample' ? 'contoh' : (dataSource === 'supabase' ? 'Supabase' : (fromCache ? 'cache' : 'live'));
   // v1.23.21: sertakan TANGGAL DATA TERAKHIR. Dulu label hanya "Sync 13.05 • 19.273
   // records" sehingga pengguna tidak tahu sampai tanggal berapa data yang tampil.
   const tgl = rawDataMaxDate
@@ -6718,8 +6723,162 @@ async function fixDatesColumn(payload) {
   if (t) { payload.dates = t; console.warn('[data] kolom Date ada di kolom ' + letter + ' (bukan ' + DATE_COL + ') — overlay tanggal disesuaikan'); }
 }
 
+// Adapter Supabase -> bentuk CSV lama agar parser, audit kualitas, dan model KPI tetap dipakai.
+const SUPABASE_ACTIVITIES_TABLE = 'irrigation_activities';
+const SUPABASE_INDEX_TABLE = 'solar_index';
+const SUPABASE_PAGE_SIZE = 1000;
+function csvSerializeValue(value) {
+  if (value === null || value === undefined) return '';
+  const text = String(value);
+  return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+}
+function isoToUsDate(value) {
+  const m = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[2]}/${m[3]}/${m[1]}` : (value || '');
+}
+async function fetchSupabaseTable(table, snapshotId) {
+  const all = [];
+  for (let offset = 0; ; offset += SUPABASE_PAGE_SIZE) {
+    const url = new URL(`${SUPABASE_URL}/rest/v1/${table}`);
+    url.searchParams.set('select', '*');
+    url.searchParams.set('order', 'source_row_number.asc');
+    url.searchParams.set('source_snapshot_id', `eq.${snapshotId}`);
+    url.searchParams.set('limit', String(SUPABASE_PAGE_SIZE));
+    url.searchParams.set('offset', String(offset));
+    const response = await fetch(url, {
+      cache: 'no-store',
+      headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Accept: 'application/json' },
+      signal: AbortSignal.timeout ? AbortSignal.timeout(45000) : undefined
+    });
+    if (!response.ok) throw new Error(`Supabase ${table}: HTTP ${response.status}`);
+    const page = await response.json();
+    if (!Array.isArray(page)) throw new Error(`Respons Supabase ${table} tidak valid`);
+    all.push(...page);
+    if (page.length < SUPABASE_PAGE_SIZE) break;
+  }
+  return all;
+}
+async function fetchSupabaseSyncStatus() {
+  const url = `${SUPABASE_URL}/rest/v1/irrigation_sync_status?select=*&limit=1`;
+  const response = await fetch(url, { cache: 'no-store', headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Accept: 'application/json' } });
+  if (!response.ok) throw new Error(`Status Supabase: HTTP ${response.status}`);
+  const rows = await response.json();
+  return Array.isArray(rows) ? rows[0] || null : null;
+}
+function activitiesToCsv(items) {
+  const columns = [
+    ['R Bulan','month_label'],['Date','activity_date'],['Wilayah','wilayah'],['Lokasi','lokasi'],['Engine','engine_code'],
+    ['Irigator','irigator_code'],['Jenis Irigator','jenis_irigator'],['Plan Time','plan_time_hours'],['Luas Siram','area_ha'],
+    ['Kecepatan Rata-rata','average_speed'],['Tebal Siram','spray_thickness'],['Prepare Time','prepare_hours'],
+    ['Operating Time','operating_hours'],['Waiting Time','waiting_hours'],['Repair','repair_hours'],['Down Time','down_hours'],
+    ['Standby','standby_hours'],['Off Time','off_hours'],['Tot, Oper, Time','total_operating_hours'],['Total Avail','total_available_hours'],
+    ['Total Time','total_time_hours'],['% Availability','availability_pct'],['% Utilization','utilization_pct'],['Air','water_m3'],
+    ['Solar Terpakai (ltr)','diesel_liters'],['Biaya Solar (Std)','diesel_cost'],['Biaya Upah','labor_cost'],['Biaya Alat','equipment_cost'],
+    ['Biaya Total','total_cost'],['Rp/Ha','cost_per_ha'],['Kosumsi kWh','kwh'],['Ha/Hari','ha_per_day'],['Ha/Jam','ha_per_hour'],
+    ['Ltr/Jam','diesel_liters_per_hour'],['Ltr/Ha','diesel_liters_per_ha'],['Jenis Engine','jenis_engine'],['R Lokasi','source_lokasi'],
+    ['R Irigator','source_irigator'],['Power Engine','power_engine']
+  ];
+  return [columns.map(([label]) => csvSerializeValue(label)).join(','), ...items.map(row => columns.map(([, key]) => csvSerializeValue(row[key])).join(','))].join('\n');
+}
+function solarIndexToCsv(items) {
+  const columns = [
+    ['Kode Engine','engine_code'],['Jenis Engine','jenis_engine'],['Tanggal Siram','activity_date'],['Wilayah','wilayah'],
+    ['Lokasi','lokasi'],['Kode Irrigator','irigator_code'],['Jenis Irrigator','jenis_irigator'],['Pemakaian Solar','diesel_liters'],
+    ['Jam Operaton','operating_hours'],['Liter/jam','liters_per_hour_sheet'],['Kalibrasi','calibration_liters_per_hour'],
+    ['Justifikasi','justification_sheet'],['Deviasi L/jam','deviation_liters_per_hour_sheet'],['Selisih','difference_text'],['Reason','reason_text']
+  ];
+  return [columns.map(([label]) => csvSerializeValue(label)).join(','), ...items.map(row => columns.map(([, key]) => {
+    const value = key === 'activity_date' ? isoToUsDate(row[key]) : row[key];
+    return csvSerializeValue(value);
+  }).join(','))].join('\n');
+}
+async function triggerSupabaseSync() {
+  const response = await fetch(`${SUPABASE_URL}/functions/v1/irrigation-sync`, {
+    method: 'POST', cache: 'no-store',
+    headers: { apikey: SUPABASE_PUBLISHABLE_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trigger: 'manual' }),
+    signal: AbortSignal.timeout ? AbortSignal.timeout(150000) : undefined
+  });
+  let result = {};
+  try { result = await response.json(); } catch (e) {}
+  if (response.status === 429 || response.status === 409) {
+    const sisa = Math.max(1, Math.ceil(Number(result.retry_after_seconds || 300) / 60));
+    showToast(response.status === 429 ? `Sync dibatasi. Coba lagi sekitar ${sisa} menit.` : 'Sync sedang berjalan. Dashboard memuat snapshot terakhir.', 'warn', 6500);
+    return { accepted: false, result };
+  }
+  if (!response.ok || result.status !== 'promoted') throw new Error(`Sync Supabase gagal (${result.error_code || response.status})`);
+  showToast(`Sync selesai — ${formatInt(Number(result.activity_rows) || 0)} aktivitas diperbarui`, 'success', 5000);
+  return { accepted: true, result };
+}
+async function loadDataFromSupabase({ manual = false, silent = false } = {}) {
+  if (isSyncing) { if (manual) showToast('Sinkronisasi sedang berjalan…', 'info', 2500); return; }
+  isSyncing = true;
+  const first = rawData.length === 0;
+  const overlay = $('#loadingOverlay');
+  if (first && !silent && overlay) overlay.style.display = 'flex';
+  const btn = manual ? $('#btnSync') : null;
+  if (btn) { btn.innerHTML = '<i data-lucide="loader-2" class="h-4 w-4 animate-spin"></i> Syncing'; refreshIcons(); }
+  try {
+    if (manual) {
+      // Tombol hanya memicu backend; Sheets tetap sumber utama dan browser tidak punya kredensial tulis.
+      try { await triggerSupabaseSync(); }
+      catch (syncError) { showToast(esc(syncError.message || 'Sync gagal') + ' — memuat snapshot Supabase terakhir', 'warn', 7000); }
+    }
+    const status = await fetchSupabaseSyncStatus();
+    if (!status?.active_activity_snapshot_id || !status?.active_index_snapshot_id) throw new Error('Snapshot Supabase belum tersedia');
+    // Pin kedua tabel ke ID snapshot dari status terlebih dahulu agar pagination tidak mencampur dua sync.
+    const [activities, solarIndex] = await Promise.all([
+      fetchSupabaseTable(SUPABASE_ACTIVITIES_TABLE, status.active_activity_snapshot_id),
+      fetchSupabaseTable(SUPABASE_INDEX_TABLE, status.active_index_snapshot_id)
+    ]);
+    if (!activities.length) throw new Error('Snapshot Supabase belum tersedia');
+    const activitySnapshot = status.active_activity_snapshot_id;
+    const indexSnapshot = status.active_index_snapshot_id;
+    const signature = `supabase:${activitySnapshot}:${indexSnapshot}`;
+    dataSource = 'supabase';
+    if (signature !== appliedSig) {
+      applyPayload({
+        csv: activitiesToCsv(activities),
+        dates: null,
+        exact: null,
+        index: solarIndex.length ? solarIndexToCsv(solarIndex) : null,
+        sig: signature,
+        ts: status?.last_success_at ? new Date(status.last_success_at).getTime() : Date.now()
+      });
+      if (!first && !silent && !manual) showToast(`Snapshot Supabase diperbarui — ${formatInt(rawData.length)} records`, 'success', 4000);
+    } else {
+      setSyncLabel(status?.last_success_at ? new Date(status.last_success_at).getTime() : Date.now(), false);
+    }
+  } catch (error) {
+    console.error('[supabase]', error);
+    if (first && rawData.length === 0) {
+      try {
+        const [csv, indexCsv] = await Promise.all([fetchText(SAMPLE_URL), fetchText(SAMPLE_INDEX_URL).catch(() => null)]);
+        dataSource = 'sample';
+        applyPayload({ csv, dates: null, exact: null, index: indexCsv, sig: 'sample', ts: Date.now() }, { fromCache: true });
+        showToast('Supabase belum dapat dimuat — memakai data contoh', 'warn', 8000);
+      } catch (sampleError) {
+        if (overlay) {
+          overlay.style.display = 'flex';
+          overlay.innerHTML = `<div class="text-center p-6 max-w-[420px]"><div class="mt-4 text-[13px] font-medium text-slate-900">Gagal memuat data</div><div class="mt-1 text-[11px] text-slate-500">${esc(error.message || 'Supabase tidak dapat dihubungi')}</div><button id="btnRetryLoadSupabase" class="mt-4 rounded-full bg-slate-900 px-4 py-2 text-[12px] font-medium text-white">Coba lagi</button></div>`;
+          const retry = $('#btnRetryLoadSupabase');
+          if (retry) retry.addEventListener('click', () => loadData({ manual: true }));
+        }
+      }
+    } else {
+      showToast(`Tidak dapat memuat snapshot Supabase (${esc(error.message || 'jaringan')})`, 'warn', 7000);
+    }
+  } finally {
+    isSyncing = false;
+    if (overlay && rawData.length) overlay.style.display = 'none';
+    if (btn) { btn.innerHTML = '<i data-lucide="refresh-cw" class="h-4 w-4"></i> Sync'; refreshIcons(); }
+  }
+}
+
 async function loadData(opts = {}) {
-  const { manual = false, silent = false } = (typeof opts === 'boolean') ? { manual: opts } : opts;
+  const parsedOpts = (typeof opts === 'boolean') ? { manual: opts } : opts;
+  if (DATA_BACKEND === 'supabase') return loadDataFromSupabase(parsedOpts);
+  const { manual = false, silent = false } = parsedOpts;
   if (isSyncing) {                     // hindari dua unduhan spreadsheet bersamaan
     if (manual) showToast('Sinkronisasi sedang berjalan…', 'info', 2500);
     return;
