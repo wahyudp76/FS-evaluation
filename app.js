@@ -1,5 +1,5 @@
 // PG2 Irrigation Evaluation Dashboard - ZPAS637
-// v1.23.43 — tombol kembali ke atas yang aksesibel, responsif, dan ramah reduced-motion; jalur kritis hanya menunggu CSV utama,
+// v1.23.44 — tab nonaktif dirender saat dibuka; instrumentasi tahap fetch/parse/filter/render; jalur kritis hanya menunggu CSV utama,
 //            overlay tahun/Operating Time/Index Solar diterapkan setelah dashboard tampil.
 // Auto-sync to Google Sheets ID: 1mhXxr7cfdnS-A_gJ6E4aixGRSzINdGP94orr-2lL45o
 // v1.23.31 — Audit putaran 3: (1) deep link hidup — mengganti/menempel hash (#utilisasi,
@@ -1428,6 +1428,7 @@ function payloadSignature(csv, dates, index, exact) {
 
 // Ambil payload (CSV + tanggal) - CSV utama, JSON penuh bila gagal
 async function fetchPayload({ preferCache = false } = {}) {
+  const fetchStartedAt = performance.now();
   if (preferCache) {
     const [csv, dates, index, exact] = await Promise.all([
       cacheGet(CSV_URL), cacheGet(datesUrlFor(dateLetter())), cacheGet(INDEX_URL), cacheGet(EXACT_URL)
@@ -1456,6 +1457,7 @@ async function fetchPayload({ preferCache = false } = {}) {
   if (!csv) csv = await fetchText(CSV_URL, 60000).catch(() => null);
 
   if (csv && csv.length > 1000) {
+    console.debug('[data] unduh CSV utama', Math.round(performance.now() - fetchStartedAt), 'ms');
     // Jika kolom tanggal bergeser, query overlay sesuai posisi header aktual.
     const detectedDateColumn = csvDateLetter(csv);
     if (detectedDateColumn) {
@@ -1474,6 +1476,7 @@ async function fetchPayload({ preferCache = false } = {}) {
   // CSV bermasalah -> fallback JSON GViz penuh. Kueri overlay tetap opsional.
   console.warn('[data] CSV gagal, memakai fallback JSON gviz');
   const json = await fetchText(GVIZ_URL, 60000);
+  console.debug('[data] unduh fallback JSON', Math.round(performance.now() - fetchStartedAt), 'ms');
   if (json) return { csv: null, dates: null, json, sig: fingerprint(json), ts: Date.now(), fromCache: false, overlays };
   throw new Error('Semua sumber data Google Sheets gagal dimuat');
 }
@@ -4250,6 +4253,7 @@ function renderIndexSolar() {
 // Render isi satu tab saja (dipakai oleh updateAll & activateTab)
 function renderTab(tab) {
   if (!rawData.length) return;
+  const renderStartedAt = performance.now();
   if (tab === 'overview') {
     safeRender('kpi', renderKPIs);
     safeRender('overviewWilayah', renderOverviewWilayah);
@@ -4262,6 +4266,7 @@ function renderTab(tab) {
   else if (tab === 'indexsolar') { renderIndexSolar(); }
   else if (tab === 'data') { safeRender('table', renderTable); }
   dirtyTabs.delete(tab);
+  console.debug('[render] tab', tab, Math.round(performance.now() - renderStartedAt), 'ms');
 }
 
 // ===== DASHBOARD NAVIGATION =====
@@ -5595,18 +5600,9 @@ function updateAll() {
   renderTab(currentTab);          // hanya tab yang sedang dilihat
   $('#rowCount').textContent = `${formatInt(filteredData.length)} / ${formatInt(rawData.length)} records`;
   updateFilterSheetMeta();
-  scheduleIdlePrefetch();         // sisanya disiapkan saat browser menganggur
 }
 
-// Siapkan tab lain di waktu luang agar perpindahan tab terasa instan
-let _idlePrefetchHandle = null;
-function scheduleIdlePrefetch() {
-  if (_idlePrefetchHandle) { if (window.cancelIdleCallback) cancelIdleCallback(_idlePrefetchHandle); }
-  _idlePrefetchHandle = idle(() => {
-    _idlePrefetchHandle = null;
-    TAB_IDS.forEach(t => { if (t !== currentTab && dirtyTabs.has(t)) renderTab(t); });
-  }, { timeout: 2500 });
-}
+// Tab nonaktif tetap dirty dan baru dirender saat activateTab() membukanya.
 
 function refreshFilterOptions() {
   if (!rawData.length || !$('#wilayahCheckboxes')) return;
@@ -6683,7 +6679,12 @@ function applyPayload(payload, { fromCache = false } = {}) {
   const _awal = rawData.length === 0;
   dqRingkasan = null;   // dihitung ulang tiap parse (peringatan kualitas data)
   let rows;
-  if (payload.csv) { rows = buildRows(payload.csv, payload.dates, payload.exact); payload.csv = null; payload.dates = null; payload.exact = null; }
+  if (payload.csv) {
+    const parseStartedAt = performance.now();
+    rows = buildRows(payload.csv, payload.dates, payload.exact);
+    console.debug('[data] parse CSV + audit', Math.round(performance.now() - parseStartedAt), 'ms');
+    payload.csv = null; payload.dates = null; payload.exact = null;
+  }
   else { rows = parseGvizJSON(payload.json); payload.json = null; }
   if (!rows.length) throw new Error('Tidak ada baris data yang bisa dibaca (periksa kolom Date/Wilayah pada sheet)');
   rows.sort((a, b) => a.date - b.date);

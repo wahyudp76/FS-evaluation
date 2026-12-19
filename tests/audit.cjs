@@ -50,6 +50,11 @@ for (const shortcut of manifest.shortcuts || []) {
   assert.ok(html.includes('id="tabbtn-' + hash + '"'), `shortcut ${shortcut.name} has invalid tab hash: ${hash}`);
 }
 console.log('OK: PWA shortcuts target existing dashboard tabs');
+// Non-active tabs must stay deferred until activateTab() renders the selected tab.
+const appSource = fs.readFileSync('app.js','utf8');
+assert.doesNotMatch(appSource, /scheduleIdlePrefetch/);
+assert.match(appSource, /raf\(\(\)=>\{\s*renderTab\(tab\);/);
+console.log('OK: inactive tabs are not prefetched during idle');
 // Scroll-to-top control appears after scrolling and honors reduced-motion preferences.
 const topState = { visible:false, attributes:{}, handlers:{} };
 const topButton = {
