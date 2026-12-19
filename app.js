@@ -25,6 +25,11 @@ const DATA_BACKEND = 'supabase';
 const SUPABASE_URL = 'https://vtcspvbmlpfmbouzwyfv.supabase.co';
 // Publishable key untuk request browser (bukan service-role secret).
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_A17AA1snnBFHtLUA-tZ7Pg__dXFNCKu';
+function supabaseHeaders(extra = {}) {
+  // The publishable key identifies the project; Authorization establishes the anon role
+  // for direct REST/Edge Function requests (matching supabase-js client behavior).
+  return { apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`, ...extra };
+}
 const SHEET_NAME = 'ZPAS637';
 const GVIZ_BASE = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq`;
 // CSV = sumber data utama (payload ~46% lebih kecil dari JSON gviz)
@@ -6824,7 +6829,7 @@ async function fetchSupabasePage(table, snapshotId, startRowNumber) {
   try {
     response = await fetch(url, {
       cache: 'no-store',
-      headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Accept: 'application/json' },
+      headers: supabaseHeaders({ Accept: 'application/json' }),
       signal: AbortSignal.timeout ? AbortSignal.timeout(45000) : undefined
     });
   } catch (error) {
@@ -6869,10 +6874,16 @@ async function fetchSupabaseTable(table, snapshotId) {
 async function fetchSupabaseSyncStatus() {
   const startedAt = performance.now();
   const url = `${SUPABASE_URL}/rest/v1/irrigation_sync_status?select=*&limit=1`;
-  const response = await fetch(url, { cache: 'no-store', headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Accept: 'application/json' }, signal: AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined });
+  const response = await fetch(url, { cache: 'no-store', headers: supabaseHeaders({ Accept: 'application/json' }), signal: AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined });
   if (!response.ok) {
-    console.error('[supabase-load] status response failed', { status: response.status, elapsedMs: Math.round(performance.now() - startedAt) });
-    throw new Error(`Status Supabase: HTTP ${response.status}`);
+    let detail = null;
+    try { detail = await response.clone().json(); } catch (e) {}
+    console.error('[supabase-load] status response failed', {
+      status: response.status, code: detail?.code || null,
+      message: String(detail?.message || '').slice(0, 180),
+      elapsedMs: Math.round(performance.now() - startedAt)
+    });
+    throw new Error(`Status Supabase: HTTP ${response.status}${detail?.code ? ` (${detail.code})` : ''}`);
   }
   const rows = await response.json();
   console.debug('[supabase-load] status', { elapsedMs: Math.round(performance.now() - startedAt) });
@@ -6883,7 +6894,7 @@ async function fetchSupabaseSummary(snapshotId) {
   url.searchParams.set('select', '*');
   url.searchParams.set('source_snapshot_id', `eq.${snapshotId}`);
   url.searchParams.set('limit', '1');
-  const response = await fetch(url, { cache: 'no-store', headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Accept: 'application/json' }, signal: AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined });
+  const response = await fetch(url, { cache: 'no-store', headers: supabaseHeaders({ Accept: 'application/json' }), signal: AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined });
   if (!response.ok) throw new Error(`Ringkasan Supabase: HTTP ${response.status}`);
   const rows = await response.json();
   return Array.isArray(rows) ? rows[0] || null : null;
@@ -6924,7 +6935,7 @@ function solarIndexToCsv(items) {
 async function triggerSupabaseSync() {
   const response = await fetch(`${SUPABASE_URL}/functions/v1/irrigation-sync`, {
     method: 'POST', cache: 'no-store',
-    headers: { apikey: SUPABASE_PUBLISHABLE_KEY, 'Content-Type': 'application/json' },
+    headers: supabaseHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ trigger: 'manual' }),
     signal: AbortSignal.timeout ? AbortSignal.timeout(150000) : undefined
   });

@@ -64,8 +64,11 @@ assert.equal(run('dqRingkasan.total'), 0, 'Supabase decimal strings must not cre
 const requestedOffsets = [];
 let concurrentRequests = 0;
 let maxConcurrentRequests = 0;
-context.fetch = async input => {
+context.fetch = async (input, init = {}) => {
   const url = new URL(String(input));
+  const publicKey = run('SUPABASE_PUBLISHABLE_KEY');
+  assert.equal(init.headers.apikey, publicKey);
+  assert.equal(init.headers.Authorization, `Bearer ${publicKey}`);
   assert.equal(url.searchParams.get('source_snapshot_id'), 'eq.44');
   const rowFilters = url.searchParams.getAll('source_row_number');
   assert.equal(rowFilters.length, 2);
