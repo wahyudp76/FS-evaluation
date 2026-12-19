@@ -1,5 +1,5 @@
 // PG2 Irrigation Evaluation Dashboard - ZPAS637
-// v1.23.41 — kembali ke Google Sheets langsung; jalur kritis hanya menunggu CSV utama,
+// v1.23.42 — audit UI: status sumber akurat, kolom tabel dapat disortir, dan PWA links valid; jalur kritis hanya menunggu CSV utama,
 //            overlay tahun/Operating Time/Index Solar diterapkan setelah dashboard tampil.
 // Auto-sync to Google Sheets ID: 1mhXxr7cfdnS-A_gJ6E4aixGRSzINdGP94orr-2lL45o
 // v1.23.31 — Audit putaran 3: (1) deep link hidup — mengganti/menempel hash (#utilisasi,
@@ -5428,8 +5428,8 @@ function renderInsights() {
   container.innerHTML = insights.map(t=>`<div class="flex gap-2"><span class="mt-1 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-emerald-500"></span><span>${t}</span></div>`).join('');
 }
 
-// ===== TAB DETAIL: seluruh kolom sheet ZPAS637 (A..AI = 35 kolom) =====
-// Urutan kolom mengikuti urutan sheet agar mudah dicocokkan saat verifikasi data.
+// ===== TAB DETAIL: 37 field tampilan dari schema sheet ZPAS637 yang berisi 39 kolom =====
+// Dua kolom referensi internal (R Lokasi, R Irigator) tidak ditampilkan; sisanya tetap seurut dengan sheet.
 const DETAIL_COLS = [
   { h:'Tanggal',            s:'date',          get:d=>d.date,                        fmt:'date',  align:'left',  sort:true },
   { h:'Bulan',              s:'bulanR',        get:d=>d.bulanR,                      fmt:'text',  align:'left',  sort:true },
@@ -5994,11 +5994,17 @@ function _jagaRentangTanggal(sumber) {
     });
   }
   $$('th[data-sort]').forEach(th=>{
+    // Header tabel sebelumnya hanya bisa diurutkan dengan pointer. Tetapkan fokus
+    // keyboard dan gunakan aktivasi Enter/Space seperti kontrol interaktif.
+    th.tabIndex = 0;
     th.addEventListener('click', ()=>{
       const field = th.dataset.sort;
       if (sortField===field) sortDir = sortDir==='asc'?'desc':'asc';
       else { sortField=field; sortDir='asc'; }
       renderTable();
+    });
+    th.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); th.click(); }
     });
   });
   $('#btnExport').addEventListener('click', ()=>{
@@ -6601,6 +6607,26 @@ function setSyncLabel(ts, fromCache) {
   // v1.23.21: data contoh harus diberi label 'contoh' walau dimuat dari cache lokal,
   // supaya tidak tertukar dengan data spreadsheet sungguhan.
   const src = dataSource === 'sample' ? 'contoh' : (fromCache ? 'cache' : 'Google Sheets');
+  const sourceBadge = $('#dataSourceBadge');
+  const sourceLabel = $('#dataSourceLabel');
+  const sourceDot = sourceBadge && sourceBadge.querySelector('[data-source-dot]');
+  const sourceState = dataSource === 'sample' ? 'sample' : (fromCache || dataSource === 'cache' ? 'cache' : 'live');
+  const badgeStyles = {
+    live: { text: 'GOOGLE SHEETS', bg: 'bg-emerald-50', fg: 'text-emerald-700', ring: 'ring-emerald-600/20', dot: 'bg-emerald-500', pulse: true },
+    cache: { text: 'CACHE LOKAL', bg: 'bg-amber-50', fg: 'text-amber-700', ring: 'ring-amber-600/20', dot: 'bg-amber-500', pulse: false },
+    sample: { text: 'DATA CONTOH', bg: 'bg-rose-50', fg: 'text-rose-700', ring: 'ring-rose-600/20', dot: 'bg-rose-500', pulse: false }
+  };
+  const badgeStyle = badgeStyles[sourceState];
+  if (sourceLabel) sourceLabel.textContent = badgeStyle.text;
+  if (sourceBadge) {
+    sourceBadge.classList.remove('bg-emerald-50','bg-amber-50','bg-rose-50','text-emerald-700','text-amber-700','text-rose-700','ring-emerald-600/20','ring-amber-600/20','ring-rose-600/20');
+    sourceBadge.classList.add(badgeStyle.bg, badgeStyle.fg, badgeStyle.ring);
+  }
+  if (sourceDot) {
+    sourceDot.classList.remove('bg-emerald-500','bg-amber-500','bg-rose-500','animate-pulse');
+    sourceDot.classList.add(badgeStyle.dot);
+    if (badgeStyle.pulse) sourceDot.classList.add('animate-pulse');
+  }
   // v1.23.21: sertakan TANGGAL DATA TERAKHIR. Dulu label hanya "Sync 13.05 • 19.273
   // records" sehingga pengguna tidak tahu sampai tanggal berapa data yang tampil.
   const tgl = rawDataMaxDate
