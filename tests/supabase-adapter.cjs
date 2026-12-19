@@ -54,8 +54,13 @@ let maxConcurrentRequests = 0;
 context.fetch = async input => {
   const url = new URL(String(input));
   assert.equal(url.searchParams.get('source_snapshot_id'), 'eq.44');
-  const offset = Number(url.searchParams.get('offset'));
-  requestedOffsets.push(offset);
+  const rowFilters = url.searchParams.getAll('source_row_number');
+  assert.equal(rowFilters.length, 2);
+  const startRow = Number(rowFilters[0].split('.')[1]);
+  const endRow = Number(rowFilters[1].split('.')[1]);
+  const offset = startRow - 2;
+  assert.equal(endRow - startRow, 1000);
+  requestedOffsets.push(startRow);
   concurrentRequests++;
   maxConcurrentRequests = Math.max(maxConcurrentRequests, concurrentRequests);
   await new Promise(resolve => setTimeout(resolve, 2));
@@ -69,7 +74,7 @@ const pages = await run("fetchSupabaseTable('irrigation_activities', 44)");
 assert.equal(pages.length, 2501);
 assert.deepEqual(Array.from(pages, row => row.source_row_number), Array.from({ length: 2501 }, (_, i) => i + 2));
 assert.ok(maxConcurrentRequests > 1, 'page fetches should overlap');
-assert.deepEqual(requestedOffsets, [0, 1000, 2000, 3000, 4000]);
+assert.deepEqual(requestedOffsets, [2, 1002, 2002, 3002, 4002]);
 
 // Minimal IndexedDB test double verifies last-good snapshot persistence and recovery.
 const localSnapshots = new Map();
