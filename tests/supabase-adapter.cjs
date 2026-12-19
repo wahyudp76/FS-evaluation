@@ -1,0 +1,48 @@
+// Supabase read-model -> legacy parser parity test. Run: node tests/supabase-adapter.cjs
+const fs = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const values = new Map();
+const context = {
+  console, performance, Intl, URLSearchParams, setTimeout, clearTimeout,
+  localStorage: { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value) },
+  window: { matchMedia: () => ({ matches: false }), addEventListener() {} },
+  document: { addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; } },
+  navigator: {}
+};
+vm.createContext(context);
+vm.runInContext(fs.readFileSync('app.js', 'utf8'), context);
+const run = code => vm.runInContext(code, context);
+
+context.activity = {
+  source_row_number: 2, source_snapshot_id: 4, month_label: 'Nov', activity_date: '2026-11-29',
+  wilayah: 'AW11', lokasi: '137B', engine_code: 'DEC0033', irigator_code: 'BTI0037', jenis_irigator: 'BTI',
+  plan_time_hours: '11', area_ha: '0.63', average_speed: '30', spray_thickness: '17', prepare_hours: '9',
+  operating_hours: '3', waiting_hours: '0', repair_hours: '0', down_hours: '0', standby_hours: '0', off_hours: '0',
+  total_operating_hours: '12', total_available_hours: '12', total_time_hours: '12', availability_pct: '100',
+  utilization_pct: '25', water_m3: '110', diesel_liters: '29', diesel_cost: '313029', labor_cost: '400891',
+  equipment_cost: '330699', total_cost: '1044619', cost_per_ha: '1658125', kwh: '0', ha_per_day: '0.63',
+  ha_per_hour: '0.21', diesel_liters_per_hour: '9.6666666667', diesel_liters_per_ha: '46.0317460317',
+  jenis_engine: 'DEC', source_lokasi: '137B', source_irigator: 'BTI0037', power_engine: '220'
+};
+context.indexRow = {
+  source_row_number: 2, source_snapshot_id: 3, engine_code: 'DEC0004', jenis_engine: 'DEC', activity_date: '2026-08-20',
+  wilayah: 'AW08', lokasi: '112A', irigator_code: 'ITI0186', jenis_irigator: 'ITI', diesel_liters: '170',
+  operating_hours: '13', liters_per_hour_sheet: '13.0769230769', calibration_liters_per_hour: '16',
+  justification_sheet: 'Hemat', deviation_liters_per_hour_sheet: '-2.9230769231', difference_text: '3 Liter', reason_text: ' Aman'
+};
+run('globalThis.csvActivities = activitiesToCsv([activity]); globalThis.parsedActivities = buildRows(csvActivities, null, null);');
+assert.equal(context.parsedActivities.length, 1);
+assert.equal(context.parsedActivities[0].engine, 'DEC0033');
+assert.equal(context.parsedActivities[0].wilayah, 'AW11');
+assert.equal(context.parsedActivities[0].date.toISOString().slice(0, 10), '2026-11-29');
+assert.equal(context.parsedActivities[0].operatingTime, 3);
+assert.equal(context.parsedActivities[0].solarTerpakai, 29);
+assert.equal(context.parsedActivities[0].biayaTotal, 1044619);
+run('globalThis.csvIndex = solarIndexToCsv([indexRow]); globalThis.parsedIndex = parseIndexSolar(csvIndex);');
+assert.equal(context.parsedIndex.length, 1);
+assert.equal(context.parsedIndex[0].engine, 'DEC0004');
+assert.equal(context.parsedIndex[0].date.toISOString().slice(0, 10), '2026-08-20');
+assert.equal(context.parsedIndex[0].solar, 170);
+assert.equal(context.parsedIndex[0].selisih, 3);
+console.log('OK: Supabase views map through existing activity and Index Solar parsers');
