@@ -109,6 +109,9 @@ const fakeDb = {
   }
 };
 context.indexedDB = { open() { const request = {}; queueMicrotask(() => { request.result = fakeDb; request.onsuccess?.(); }); return request; } };
+localSnapshots.set('latest', { key: 'latest', signature: 'supabase:old', activityCsv: 'old-dot-decimal-cache', indexCsv: null, ts: 122 });
+const stale = await run('readSupabaseSnapshotCache()');
+assert.equal(stale, null, 'pre-fix IndexedDB snapshot must be ignored');
 await run("writeSupabaseSnapshotCache({ signature: 'supabase:44:45', activityCsv: 'activities', indexCsv: 'index', ts: 123 })");
 const cached = await run('readSupabaseSnapshotCache()');
 assert.equal(cached.activityCsv, 'activities');

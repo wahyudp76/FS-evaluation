@@ -6731,6 +6731,8 @@ const SUPABASE_PAGE_SIZE = 1000;
 const SUPABASE_PAGE_CONCURRENCY = 4;
 const SUPABASE_CACHE_DB = 'pg2-supabase-snapshot-v1';
 const SUPABASE_CACHE_STORE = 'snapshots';
+// v2 ignores pre-fix CSV caches that serialized numeric JSON with decimal dots.
+const SUPABASE_CACHE_KEY = 'latest-v2';
 function openSupabaseCache() {
   if (typeof indexedDB === 'undefined') return Promise.reject(new Error('indexeddb_unavailable'));
   return new Promise((resolve, reject) => {
@@ -6748,7 +6750,7 @@ async function readSupabaseSnapshotCache() {
   const db = await openSupabaseCache();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(SUPABASE_CACHE_STORE, 'readonly');
-    const request = tx.objectStore(SUPABASE_CACHE_STORE).get('latest');
+    const request = tx.objectStore(SUPABASE_CACHE_STORE).get(SUPABASE_CACHE_KEY);
     request.onsuccess = () => resolve(request.result || null);
     request.onerror = () => reject(request.error || new Error('indexeddb_read_failed'));
     tx.oncomplete = () => db.close();
@@ -6760,10 +6762,10 @@ async function writeSupabaseSnapshotCache(entry) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(SUPABASE_CACHE_STORE, 'readwrite');
     const store = tx.objectStore(SUPABASE_CACHE_STORE);
-    const current = store.get('latest');
+    const current = store.get(SUPABASE_CACHE_KEY);
     current.onsuccess = () => {
       if (current.result?.ts > entry.ts) return; // don't let a slower tab replace a newer snapshot
-      store.put({ ...entry, key: 'latest', cachedAt: Date.now() });
+      store.put({ ...entry, key: SUPABASE_CACHE_KEY, cachedAt: Date.now() });
     };
     current.onerror = () => tx.abort();
     tx.oncomplete = () => { db.close(); resolve(true); };
