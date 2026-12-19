@@ -1,5 +1,5 @@
 // PG2 Irrigation Evaluation Dashboard - ZPAS637
-// v1.23.43 — tombol kembali ke atas yang aksesibel, responsif, dan ramah reduced-motion; jalur kritis hanya menunggu CSV utama,
+// v1.23.44 — tab nonaktif dirender saat dibuka; instrumentasi tahap fetch/parse/filter/render; jalur kritis hanya menunggu CSV utama,
 //            overlay tahun/Operating Time/Index Solar diterapkan setelah dashboard tampil.
 // Auto-sync to Google Sheets ID: 1mhXxr7cfdnS-A_gJ6E4aixGRSzINdGP94orr-2lL45o
 // v1.23.31 — Audit putaran 3: (1) deep link hidup — mengganti/menempel hash (#utilisasi,
@@ -125,6 +125,7 @@ let filtersUIReady = false;
 // --- sheet "Index Solar" (evaluasi pemakaian solar per engine) ---
 let indexData = [];                  // baris hasil parsing sheet Index Solar
 let indexVersion = 0;                // naik saat indexData berubah
+let indexAppliedSig = null;           // sidik jari terakhir Index Solar yang sudah diterapkan
 let indexPage = 1;
 let indexSort = 'selisih';
 let indexSearch = '';
@@ -1401,14 +1402,13 @@ const probeUrlFor = (q) => `${GVIZ_BASE}?tq=${encodeURIComponent(q)}&tqx=out:jso
 async function fetchProbeSig(letter) {
   try {
     const col = letter || DATE_COL;
-    const [a, b, c, idx] = await Promise.all([
+    const [a, b, c] = await Promise.all([
       fetchText(probeUrlFor(`select count(${col})`), 12000),
       fetchText(probeUrlFor(`select ${col} limit 3`), 12000),
-      fetchText(probeUrlFor(`select ${col} order by ${col} desc limit 3`), 12000),
-      fetchText(INDEX_URL, 12000).catch(() => null)   // v1.16.0: edit Index Solar ikut memicu sync
+      fetchText(probeUrlFor(`select ${col} order by ${col} desc limit 3`), 12000)
     ]);
     if (!a || !b || !c) return null;
-    return fingerprint(a + '|' + b + '|' + c + '|' + (idx ? fingerprint(idx) : '-'));
+    return fingerprint(a + '|' + b + '|' + c);
   } catch (e) { return null; }
 }
 
@@ -1421,6 +1421,27 @@ function fingerprint(text) {
   return text.length + ':' + h.toString(36);
 }
 
+// Index Solar diperiksa terpisah dari probe sheet utama. Jadi perubahan di sheet
+// ini tidak memaksa unduhan/parse ulang seluruh data ZPAS637.
+async function refreshIndexSolarIfChanged() {
+  try {
+    const csv = await fetchText(INDEX_URL, 12000);
+    if (!csv) return;
+    const sig = fingerprint(csv);
+    if (sig === indexAppliedSig) return;
+    const parsed = parseIndexSolar(csv);
+    indexData = parsed;
+    indexAppliedSig = sig;
+    indexVersion++;
+    dirtyTabs.add('indexsolar');
+    cachePut(INDEX_URL, csv);
+    if (currentTab === 'indexsolar') renderTab('indexsolar');
+    console.debug('[sync] Index Solar diperbarui tanpa unduh ulang ZPAS637');
+  } catch (error) {
+    console.debug('[sync] pemeriksaan Index Solar gagal', error && error.message);
+  }
+}
+
 // Semua input yang mempengaruhi hasil harus ikut sidik jari.
 function payloadSignature(csv, dates, index, exact) {
   return [csv, dates, index, exact].map(v => v ? fingerprint(v) : '-').join('|');
@@ -1428,6 +1449,7 @@ function payloadSignature(csv, dates, index, exact) {
 
 // Ambil payload (CSV + tanggal) - CSV utama, JSON penuh bila gagal
 async function fetchPayload({ preferCache = false } = {}) {
+  const fetchStartedAt = performance.now();
   if (preferCache) {
     const [csv, dates, index, exact] = await Promise.all([
       cacheGet(CSV_URL), cacheGet(datesUrlFor(dateLetter())), cacheGet(INDEX_URL), cacheGet(EXACT_URL)
@@ -1456,6 +1478,7 @@ async function fetchPayload({ preferCache = false } = {}) {
   if (!csv) csv = await fetchText(CSV_URL, 60000).catch(() => null);
 
   if (csv && csv.length > 1000) {
+    console.debug('[data] unduh CSV utama', Math.round(performance.now() - fetchStartedAt), 'ms');
     // Jika kolom tanggal bergeser, query overlay sesuai posisi header aktual.
     const detectedDateColumn = csvDateLetter(csv);
     if (detectedDateColumn) {
@@ -1474,6 +1497,7 @@ async function fetchPayload({ preferCache = false } = {}) {
   // CSV bermasalah -> fallback JSON GViz penuh. Kueri overlay tetap opsional.
   console.warn('[data] CSV gagal, memakai fallback JSON gviz');
   const json = await fetchText(GVIZ_URL, 60000);
+  console.debug('[data] unduh fallback JSON', Math.round(performance.now() - fetchStartedAt), 'ms');
   if (json) return { csv: null, dates: null, json, sig: fingerprint(json), ts: Date.now(), fromCache: false, overlays };
   throw new Error('Semua sumber data Google Sheets gagal dimuat');
 }
@@ -4250,6 +4274,7 @@ function renderIndexSolar() {
 // Render isi satu tab saja (dipakai oleh updateAll & activateTab)
 function renderTab(tab) {
   if (!rawData.length) return;
+  const renderStartedAt = performance.now();
   if (tab === 'overview') {
     safeRender('kpi', renderKPIs);
     safeRender('overviewWilayah', renderOverviewWilayah);
@@ -4262,6 +4287,7 @@ function renderTab(tab) {
   else if (tab === 'indexsolar') { renderIndexSolar(); }
   else if (tab === 'data') { safeRender('table', renderTable); }
   dirtyTabs.delete(tab);
+  console.debug('[render] tab', tab, Math.round(performance.now() - renderStartedAt), 'ms');
 }
 
 // ===== DASHBOARD NAVIGATION =====
@@ -5595,18 +5621,9 @@ function updateAll() {
   renderTab(currentTab);          // hanya tab yang sedang dilihat
   $('#rowCount').textContent = `${formatInt(filteredData.length)} / ${formatInt(rawData.length)} records`;
   updateFilterSheetMeta();
-  scheduleIdlePrefetch();         // sisanya disiapkan saat browser menganggur
 }
 
-// Siapkan tab lain di waktu luang agar perpindahan tab terasa instan
-let _idlePrefetchHandle = null;
-function scheduleIdlePrefetch() {
-  if (_idlePrefetchHandle) { if (window.cancelIdleCallback) cancelIdleCallback(_idlePrefetchHandle); }
-  _idlePrefetchHandle = idle(() => {
-    _idlePrefetchHandle = null;
-    TAB_IDS.forEach(t => { if (t !== currentTab && dirtyTabs.has(t)) renderTab(t); });
-  }, { timeout: 2500 });
-}
+// Tab nonaktif tetap dirty dan baru dirender saat activateTab() membukanya.
 
 function refreshFilterOptions() {
   if (!rawData.length || !$('#wilayahCheckboxes')) return;
@@ -6683,7 +6700,12 @@ function applyPayload(payload, { fromCache = false } = {}) {
   const _awal = rawData.length === 0;
   dqRingkasan = null;   // dihitung ulang tiap parse (peringatan kualitas data)
   let rows;
-  if (payload.csv) { rows = buildRows(payload.csv, payload.dates, payload.exact); payload.csv = null; payload.dates = null; payload.exact = null; }
+  if (payload.csv) {
+    const parseStartedAt = performance.now();
+    rows = buildRows(payload.csv, payload.dates, payload.exact);
+    console.debug('[data] parse CSV + audit', Math.round(performance.now() - parseStartedAt), 'ms');
+    payload.csv = null; payload.dates = null; payload.exact = null;
+  }
   else { rows = parseGvizJSON(payload.json); payload.json = null; }
   if (!rows.length) throw new Error('Tidak ada baris data yang bisa dibaca (periksa kolom Date/Wilayah pada sheet)');
   rows.sort((a, b) => a.date - b.date);
@@ -6692,7 +6714,7 @@ function applyPayload(payload, { fromCache = false } = {}) {
   rawDataMaxDate = rawData[rawData.length - 1].date;
   // sheet Index Solar (opsional: kalau gagal, dashboard utama tetap jalan)
   if (payload.index) {
-    try { indexData = parseIndexSolar(payload.index); indexVersion++; }
+    try { indexData = parseIndexSolar(payload.index); indexAppliedSig = fingerprint(payload.index); indexVersion++; }
     catch (e) { console.warn('[index solar] gagal parse', e); }
   }
   payload.index = null;
@@ -6755,7 +6777,8 @@ async function loadData(opts = {}) {
             // Probe hanya memeriksa sebagian data; jangan tampilkan sebagai unduhan penuh baru.
             setSyncLabel(meta.fullTs || meta.ts, false);
             syncFailures = 0;   // probe berhasil = endpoint reachable
-            console.debug('[sync] probe sama — unduhan penuh dilewati');
+            console.debug('[sync] probe utama sama — unduhan penuh dilewati');
+            await refreshIndexSolarIfChanged();
             return;
           }
         }
@@ -6836,6 +6859,7 @@ async function loadData(opts = {}) {
         latestOverlays.index = indexCsv;
         try {
           indexData = parseIndexSolar(indexCsv);
+          indexAppliedSig = fingerprint(indexCsv);
           indexVersion++;
           const signature = payloadSignature(backgroundCsv || '', latestOverlays.dates, indexCsv, latestOverlays.exact);
           appliedSig = signature;
