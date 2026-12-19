@@ -1,4 +1,0 @@
-project_id = "vtcspvbmlpfmbouzwyfv"
-
-[functions.irrigation-sync]
-verify_jwt = false

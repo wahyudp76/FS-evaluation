@@ -37,7 +37,6 @@ vm.runInContext(fs.readFileSync('app.js', 'utf8'), context);
   assert.ok(elapsed < 200, `critical CSV path waited for optional calls (${elapsed}ms)`);
   assert.ok(payload.overlays && payload.overlays.index && payload.overlays.dates && payload.overlays.exact);
   assert.ok(requested.every(url => url.startsWith('https://docs.google.com/spreadsheets/')));
-  assert.equal(requested.some(url => url.includes('supabase.co')), false);
   const [index, dates, exact] = await Promise.all(Object.values(payload.overlays));
   assert.ok(index && dates && exact);
   assert.ok(Date.now() - started >= 200, 'fixture overlay calls should be slower than the critical path');
