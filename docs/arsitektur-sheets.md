@@ -2,7 +2,7 @@
 
 ## Keputusan
 
-Dashboard membaca `ZPAS637` dan `Index Solar` langsung dari spreadsheet melalui endpoint Google Visualization (GViz). Tidak ada request aplikasi ke Supabase dan tidak ada salinan data Supabase yang menjadi dependensi dashboard.
+Dashboard membaca `ZPAS637` dan `Index Solar` langsung dari spreadsheet melalui endpoint Google Visualization (GViz). Google Sheets menjadi satu-satunya sumber data runtime dashboard.
 
 Google Sheets tetap sumber data utama. Apps Script `apps-script/RepairAll.gs` dipakai hanya untuk proses repair spreadsheet yang dipicu dari UI; browser tidak menulis langsung ke sel. Alur repair tetap menampilkan pratinjau dan membutuhkan konfirmasi sebelum menerapkan perubahan.
 
