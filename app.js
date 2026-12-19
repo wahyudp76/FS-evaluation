@@ -125,6 +125,7 @@ let filtersUIReady = false;
 // --- sheet "Index Solar" (evaluasi pemakaian solar per engine) ---
 let indexData = [];                  // baris hasil parsing sheet Index Solar
 let indexVersion = 0;                // naik saat indexData berubah
+let indexAppliedSig = null;           // sidik jari terakhir Index Solar yang sudah diterapkan
 let indexPage = 1;
 let indexSort = 'selisih';
 let indexSearch = '';
@@ -1401,14 +1402,13 @@ const probeUrlFor = (q) => `${GVIZ_BASE}?tq=${encodeURIComponent(q)}&tqx=out:jso
 async function fetchProbeSig(letter) {
   try {
     const col = letter || DATE_COL;
-    const [a, b, c, idx] = await Promise.all([
+    const [a, b, c] = await Promise.all([
       fetchText(probeUrlFor(`select count(${col})`), 12000),
       fetchText(probeUrlFor(`select ${col} limit 3`), 12000),
-      fetchText(probeUrlFor(`select ${col} order by ${col} desc limit 3`), 12000),
-      fetchText(INDEX_URL, 12000).catch(() => null)   // v1.16.0: edit Index Solar ikut memicu sync
+      fetchText(probeUrlFor(`select ${col} order by ${col} desc limit 3`), 12000)
     ]);
     if (!a || !b || !c) return null;
-    return fingerprint(a + '|' + b + '|' + c + '|' + (idx ? fingerprint(idx) : '-'));
+    return fingerprint(a + '|' + b + '|' + c);
   } catch (e) { return null; }
 }
 
@@ -1419,6 +1419,27 @@ function fingerprint(text) {
   let h = 2166136261;
   for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
   return text.length + ':' + h.toString(36);
+}
+
+// Index Solar diperiksa terpisah dari probe sheet utama. Jadi perubahan di sheet
+// ini tidak memaksa unduhan/parse ulang seluruh data ZPAS637.
+async function refreshIndexSolarIfChanged() {
+  try {
+    const csv = await fetchText(INDEX_URL, 12000);
+    if (!csv) return;
+    const sig = fingerprint(csv);
+    if (sig === indexAppliedSig) return;
+    const parsed = parseIndexSolar(csv);
+    indexData = parsed;
+    indexAppliedSig = sig;
+    indexVersion++;
+    dirtyTabs.add('indexsolar');
+    cachePut(INDEX_URL, csv);
+    if (currentTab === 'indexsolar') renderTab('indexsolar');
+    console.debug('[sync] Index Solar diperbarui tanpa unduh ulang ZPAS637');
+  } catch (error) {
+    console.debug('[sync] pemeriksaan Index Solar gagal', error && error.message);
+  }
 }
 
 // Semua input yang mempengaruhi hasil harus ikut sidik jari.
@@ -6693,7 +6714,7 @@ function applyPayload(payload, { fromCache = false } = {}) {
   rawDataMaxDate = rawData[rawData.length - 1].date;
   // sheet Index Solar (opsional: kalau gagal, dashboard utama tetap jalan)
   if (payload.index) {
-    try { indexData = parseIndexSolar(payload.index); indexVersion++; }
+    try { indexData = parseIndexSolar(payload.index); indexAppliedSig = fingerprint(payload.index); indexVersion++; }
     catch (e) { console.warn('[index solar] gagal parse', e); }
   }
   payload.index = null;
@@ -6756,7 +6777,8 @@ async function loadData(opts = {}) {
             // Probe hanya memeriksa sebagian data; jangan tampilkan sebagai unduhan penuh baru.
             setSyncLabel(meta.fullTs || meta.ts, false);
             syncFailures = 0;   // probe berhasil = endpoint reachable
-            console.debug('[sync] probe sama — unduhan penuh dilewati');
+            console.debug('[sync] probe utama sama — unduhan penuh dilewati');
+            await refreshIndexSolarIfChanged();
             return;
           }
         }
@@ -6837,6 +6859,7 @@ async function loadData(opts = {}) {
         latestOverlays.index = indexCsv;
         try {
           indexData = parseIndexSolar(indexCsv);
+          indexAppliedSig = fingerprint(indexCsv);
           indexVersion++;
           const signature = payloadSignature(backgroundCsv || '', latestOverlays.dates, indexCsv, latestOverlays.exact);
           appliedSig = signature;

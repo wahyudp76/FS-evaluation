@@ -54,7 +54,11 @@ console.log('OK: PWA shortcuts target existing dashboard tabs');
 const appSource = fs.readFileSync('app.js','utf8');
 assert.doesNotMatch(appSource, /scheduleIdlePrefetch/);
 assert.match(appSource, /raf\(\(\)=>\{\s*renderTab\(tab\);/);
-console.log('OK: inactive tabs are not prefetched during idle');
+assert.match(appSource, /async function refreshIndexSolarIfChanged\(\)/);
+assert.match(appSource, /await refreshIndexSolarIfChanged\(\);/);
+assert.doesNotMatch(appSource.slice(appSource.indexOf('async function fetchProbeSig'), appSource.indexOf('function fingerprint')), /INDEX_URL/);
+assert.match(appSource, /const FULL_REFRESH_MS = 30 \* 60 \* 1000/);
+console.log('OK: inactive tabs stay deferred; Index Solar check is separate and historical refresh remains bounded');
 // Scroll-to-top control appears after scrolling and honors reduced-motion preferences.
 const topState = { visible:false, attributes:{}, handlers:{} };
 const topButton = {
