@@ -50,8 +50,21 @@ for (const shortcut of manifest.shortcuts || []) {
   assert.ok(html.includes('id="tabbtn-' + hash + '"'), `shortcut ${shortcut.name} has invalid tab hash: ${hash}`);
 }
 console.log('OK: PWA shortcuts target existing dashboard tabs');
-// Non-active tabs must stay deferred until activateTab() renders the selected tab.
+// Audit-status copy must distinguish dashboard fallback from a sheet repair.
 const appSource = fs.readFileSync('app.js','utf8');
+assert.deepEqual(JSON.parse(run(`JSON.stringify([
+  _dqStatusPenanganan({autoHealed:false,autoHealedDesc:'Data wajib tidak terisi'}),
+  _dqStatusPenanganan({autoHealed:'Tetap dimuat dengan penandaan anomali batas wajar.',autoHealedDesc:'Tetap dimuat dengan penandaan anomali batas wajar.'}),
+  _dqStatusPenanganan({autoHealed:true,autoHealedDesc:'Dinilai sebagai 0 oleh parser.'})
+])`)),[
+  {label:'Perlu perbaikan sheet',cls:'bg-amber-100 text-amber-800'},
+  {label:'Ditandai; nilai asli dipakai',cls:'bg-purple-100 text-purple-800'},
+  {label:'Fallback dashboard; sheet tetap',cls:'bg-sky-100 text-sky-800'}
+]);
+assert.doesNotMatch(appSource, /100% Auto-healed di Dashboard|Seluruh data telah di-autoheal oleh dashboard|seluruh metrik KPI, chart, dan analisa biaya tetap 100% akurat/);
+assert.match(appSource,/Spreadsheet sumber tidak diubah/);
+assert.doesNotMatch(appSource,/Mulai Dicatat Okt 2026/);
+assert.match(appSource,/Belum tercatat/);
 assert.doesNotMatch(appSource, /scheduleIdlePrefetch/);
 assert.match(appSource, /raf\(\(\)=>\{\s*renderTab\(tab\);/);
 assert.match(appSource, /async function refreshIndexSolarIfChanged\(\)/);
@@ -125,26 +138,40 @@ assert.equal(context.result.length,1);
 assert.equal(context.result[0].date.getMonth(),10);
 assert.equal(context.result[0].wilayah,'AW11');
 assert.equal(context.result[0].powerEngine,'220');
+assert.equal(context.result[0].kwhRecorded,true);
 close(context.result[0].luasSiram,0.63); close(context.result[0].solarTerpakai,29);
 close(context.result[0].biayaSolar,313029); close(context.result[0].biayaUpah,400891);
 close(context.result[0].biayaAlat,330699); close(context.result[0].biayaTotal,1044619);
 console.log('OK: live 39-column Sheets row maps into the dashboard fields and Indonesian currency/numbers parse correctly');
+const blankKwhRow = [...liveSourceRow]; blankKwhRow[30] = '';
+context.csv = [liveSourceHead,blankKwhRow].map(r=>r.map(csvField).join(',')).join('\n');
+run('globalThis.blankKwhResult=buildRows(csv,null,null)');
+assert.equal(context.blankKwhResult[0].kwh,0);
+assert.equal(context.blankKwhResult[0].kwhRecorded,false);
+console.log('OK: empty source kWh remains distinguishable from a recorded zero');
 // Non-SPE rows with kWh exist in the live sheet. They must not enter SPE metrics.
 run(`filteredData = [
- {wilayah:'AW1',engine:'SPE001',jenisEngine:'SPE',kwh:100,operatingTime:10,luasSiram:5},
+ {wilayah:'AW1',engine:'SPE001',jenisEngine:'SPE',kwh:100,kwhRecorded:true,operatingTime:10,luasSiram:5},
+ {wilayah:'AW1',engine:'SPE002',jenisEngine:'SPE',kwh:0,kwhRecorded:false,operatingTime:30,luasSiram:15},
  {wilayah:'AW1',engine:'SPC001',jenisEngine:'SPC',kwh:200,operatingTime:20,luasSiram:10},
  {wilayah:'AW2',engine:'SPC002',jenisEngine:'SPC',kwh:300,operatingTime:30,luasSiram:15}
 ]; wilayahSort='totalKwh'; globalThis.stats=getWilayahStatsRaw();`);
 assert.equal(context.stats.find(x=>x.wilayah==='AW1').speKwh,100);
 assert.equal(context.stats.find(x=>x.wilayah==='AW1').totalKwh,300);
 assert.equal(context.stats.find(x=>x.wilayah==='AW1').kwhPerJam,10);
+assert.equal(context.stats.find(x=>x.wilayah==='AW1').speCount,2);
+assert.equal(context.stats.find(x=>x.wilayah==='AW1').speKwhCount,1);
+assert.equal(context.stats.find(x=>x.wilayah==='AW1').speKwhOperating,10);
+assert.equal(context.stats.find(x=>x.wilayah==='AW1').kwhPerHa,20);
 const nodes={'#speWilayahKpis':{innerHTML:''},'#speWilayahBody':{innerHTML:''}};
 context.document.querySelector=s=>nodes[s]||null;
 run('renderSpeWilayah(stats)');
 assert.match(nodes['#speWilayahKpis'].innerHTML,/>100 </);
 assert.doesNotMatch(nodes['#speWilayahBody'].innerHTML,/AW2/);
 assert.match(nodes['#speWilayahBody'].innerHTML,/>100</);
-console.log('OK: SPE table and KPI exclude non-SPE kWh');
+assert.match(nodes['#speWilayahBody'].innerHTML,/Parsial \(1\/2 tercatat\)/);
+assert.match(nodes['#speWilayahKpis'].innerHTML,/tercatat pada 1 dari 2 aktivitas SPE/);
+console.log('OK: SPE kWh coverage excludes missing readings from intensity ratios and labels partial coverage');
 // Read-only sheet reconciliation snapshot, 29 Nov 2026 (six rows).
 // Reduced to KPI inputs; source aggregate independently queried from Sheets.
 const snapshotHead = ['R Bulan','Date','Wilayah','Lokasi','Engine','Irigator','Jenis Irigator','Plan Time','Luas Siram','Kecepatan Rata-rata','Tebal Siram','Prepare Time','Operating Time','Air','Solar Terpakai (ltr)','Biaya Total','Ltr/Jam','Ltr/Ha','Jenis Engine'];

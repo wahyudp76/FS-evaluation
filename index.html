@@ -8,7 +8,7 @@
          2. URL preload app.js,
          3. URL module app.js,
          4. const VERSION pada sw.js (nama cache aplikasi). -->
-    <meta name="app-version" content="v1.23.44">
+    <meta name="app-version" content="v1.23.45">
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
@@ -32,7 +32,7 @@
     <meta name="application-name" content="PG2 Irrigation">
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <!-- Preload aplikasi dashboard. Data operasional dibaca langsung dari Google Sheets GViz. -->
-    <link rel="preload" href="./app.js?v=1.23.44" as="script" crossorigin>
+    <link rel="preload" href="./app.js?v=1.23.45" as="script" crossorigin>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -482,7 +482,7 @@
                             <span id="dataSourceBadge" class="inline-flex min-w-0 items-center gap-1.5 truncate rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700 ring-1 ring-emerald-600/20" aria-live="polite">
                                 <span data-source-dot class="h-1.5 w-1.5 flex-shrink-0 animate-pulse rounded-full bg-emerald-500"></span><span id="dataSourceLabel" class="truncate">GOOGLE SHEETS</span>
                             </span>
-                            <span data-app-version class="inline-flex items-center rounded-full bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-white shadow-xs">v1.23.44</span>
+                            <span data-app-version class="inline-flex items-center rounded-full bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-white shadow-xs">v1.23.45</span>
                             <span class="hidden sm:inline">•</span>
                             <span id="lastSync" class="hidden min-w-0 truncate sm:inline">Syncing...</span>
                             
@@ -1632,7 +1632,7 @@
 
                 <footer class="flex flex-col md:flex-row items-center justify-between gap-3 rounded-[16px] border border-slate-200 bg-white px-5 py-4 text-[11px] text-slate-500">
                     <div class="flex items-center gap-2"><span class="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-white"><i data-lucide="shield-check" class="h-3.5 w-3.5"></i></span> PG2 Irrigation Evaluation • Built for wahyudp76/FS-evaluation • Auto-sync Google Sheets ZPAS637</div>
-                    <div class="font-mono font-medium text-slate-700"><span data-app-version>v1.23.44</span> • 2026 • Modern Minimalist Dashboard</div>
+                    <div class="font-mono font-medium text-slate-700"><span data-app-version>v1.23.45</span> • 2026 • Modern Minimalist Dashboard</div>
                 </footer>
             </main>
         </div>
@@ -1675,7 +1675,7 @@
         </div>
     </div>
 
-    <script type="module" src="./app.js?v=1.23.44"></script>
+    <script type="module" src="./app.js?v=1.23.45"></script>
     <script>
         // Ikon digambar setelah library (defer) selesai dimuat
         (function renderIcons() {

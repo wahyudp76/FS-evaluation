@@ -1,6 +1,5 @@
 // PG2 Irrigation Evaluation Dashboard - ZPAS637
-// v1.23.44 — tab nonaktif dirender saat dibuka; instrumentasi tahap fetch/parse/filter/render; jalur kritis hanya menunggu CSV utama,
-//            overlay tahun/Operating Time/Index Solar diterapkan setelah dashboard tampil.
+// v1.23.45 — kWh kosong dibedakan dari nol; rasio & status SPE hanya memakai aktivitas dengan pembacaan kWh.
 // Auto-sync to Google Sheets ID: 1mhXxr7cfdnS-A_gJ6E4aixGRSzINdGP94orr-2lL45o
 // v1.23.31 — Audit putaran 3: (1) deep link hidup — mengganti/menempel hash (#utilisasi,
 //            #biaya, ...) pada tab yang sudah terbuka kini benar-benar memindahkan tab
@@ -20,7 +19,7 @@
 // v1.23.26 — Koreksi satuan: kolom "Air" = m³ (bukan liter). Debit air = m³/jam;
 //            "Ltr/jam" tetap khusus bahan bakar solar. Bukti: (Air/Luas)/Tebal = 9,92 ~ 10
 //            (1 mm air pada 1 Ha = 10 m³), sedangkan skala liter menghasilkan 1.000.000.
-// Updated: sheet ZPAS637 = 38 kolom A..AL (kolom bantu 'R ...' di A + 3 di ujung), parsing berbasis label
+// Updated: sheet ZPAS637 = 39 kolom A..AM (kolom bantu 'R ...' di A + 3 di ujung), parsing berbasis label
 const SPREADSHEET_ID = '1mhXxr7cfdnS-A_gJ6E4aixGRSzINdGP94orr-2lL45o';
 // Data dibaca langsung dari Google Sheets GViz; Apps Script hanya dipakai untuk repair terkontrol.
 const SHEET_NAME = 'ZPAS637';
@@ -812,6 +811,10 @@ function petaTahunDariCsv(rows, header, tahunAcuan) {
   return ada ? peta : null;
 }
 
+function kwhTercatat(row) {
+  return !!row && row.kwhRecorded !== false && row.kwh !== undefined && row.kwh !== null;
+}
+
 function buildRows(csvText, datesText, exactOper) {
   const t0 = performance.now();
   const rows = parseCSVFast(csvText);
@@ -1075,6 +1078,8 @@ function buildRows(csvText, datesText, exactOper) {
       const hAi = rowSolarVal / rowLuas;
       if (dekat(cSolarHa, rowSolarHa, hAi)) rowSolarHa = hAi;
     }
+    const kwhRaw = cKwh !== undefined ? String(g(cKwh)).trim() : '';
+    const kwhRecorded = kwhRaw !== '' && kwhRaw.charCodeAt(0) !== 35 && /[0-9]/.test(kwhRaw);
 
     const d = {
       date,
@@ -1089,7 +1094,7 @@ function buildRows(csvText, datesText, exactOper) {
       availability: num(cAvail), utilization: num(cUtil), air: num(cAir),
       solarTerpakai: num(cSolar),
       biayaSolar: rowBSolar, biayaUpah: rowBUpah, biayaAlat: rowBAlat, biayaTotal: rowBTotal,
-      rpPerHa: rowRpHa, kwh: num(cKwh), haPerHari: num(cHaHari), haPerJam: rowHaJam,
+      rpPerHa: rowRpHa, kwh: num(cKwh), kwhRecorded, haPerHari: num(cHaHari), haPerJam: rowHaJam,
       solarPerJam: rowSolarJam, solarPerHa: rowSolarHa,
       jenisEngine: g(cJEng).trim(),
       // v1.23.22: kolom AM "Power Engine" (45 / 75 / 130 / 150 / 220 / 260)
@@ -1326,6 +1331,9 @@ function parseGvizJSON(text) {
     const rowLuas = num('Luas Siram');
     const rowRpHaRaw = num('Rp/Ha');
     const rowRpHa = (rowRpHaRaw > 0) ? rowRpHaRaw : (rowLuas > 0 ? rowBTotal / rowLuas : 0);
+    const kwhRaw = val('Kosumsi kWh') !== null ? val('Kosumsi kWh') : (val('Konsumsi kWh') !== null ? val('Konsumsi kWh') : val('kwh'));
+    const kwhNumber = Number(kwhRaw);
+    const hasKwh = kwhRaw !== null && kwhRaw !== '' && isFinite(kwhNumber);
     let wilayah = str('Wilayah');
     const lokasi = str('Lokasi');
     if (!wilayah && lokasi && lokasiToWil[lokasi]) wilayah = lokasiToWil[lokasi];
@@ -1343,7 +1351,7 @@ function parseGvizJSON(text) {
       solarTerpakai: num('Solar Terpakai (ltr)'),
       biayaSolar: rowBSolar, biayaUpah: rowBUpah, biayaAlat: rowBAlat,
       biayaTotal: rowBTotal, rpPerHa: rowRpHa,
-      kwh: num('Kosumsi kWh') || num('Konsumsi kWh') || num('kwh'),
+      kwh: hasKwh ? kwhNumber : 0, kwhRecorded: hasKwh,
       haPerHari: num('Ha/Hari'), haPerJam: num('Ha/Jam'),
       solarPerJam: num(idx['Solar Ltr/jam'] !== undefined ? 'Solar Ltr/jam' : 'Ltr/Jam'),
       solarPerHa: num(idx['Solar Ltr/Ha'] !== undefined ? 'Solar Ltr/Ha' : 'Ltr/Ha'), jenisEngine: str('Jenis Engine'),
@@ -1664,7 +1672,8 @@ function getWilayahStatsRaw() {
       biayaSolar: 0, biayaUpah: 0, biayaAlat: 0,
       // Pemisahan mesin diesel vs mesin elektrik (SPE)
       dieselCount: 0, dieselLuas: 0, dieselOperating: 0, dieselSolar: 0,
-      kwh: 0, speKwh: 0, speCount: 0, speOperating: 0, speLuas: 0, speEngines: new Set()
+      kwh: 0, speKwh: 0, speCount: 0, speOperating: 0, speLuas: 0,
+      speKwhCount: 0, speKwhOperating: 0, speKwhLuas: 0, speEngines: new Set()
     };
     g.count++;
     // Produktivitas, Waktu & Utilisasi: SEMUA ENGINE TERHITUNG (DIESEL + SPE)
@@ -1688,9 +1697,14 @@ function getWilayahStatsRaw() {
     const isSpe = d.jenisEngine === 'SPE' || (d.engine && d.engine.startsWith('SPE'));
     if (isSpe) {
       g.speCount++;
-      g.speKwh += d.kwh || 0;
       g.speOperating += d.operatingTime || 0;
       g.speLuas += d.luasSiram || 0;
+      if (kwhTercatat(d)) {
+        g.speKwh += d.kwh || 0;
+        g.speKwhCount++;
+        g.speKwhOperating += d.operatingTime || 0;
+        g.speKwhLuas += d.luasSiram || 0;
+      }
       if (d.engine) g.speEngines.add(d.engine);
     } else {
       // Khusus mesin diesel (solar)
@@ -1765,9 +1779,12 @@ function getWilayahStatsRaw() {
       speCount: g.speCount,
       speOperating: g.speOperating,
       speLuas: g.speLuas,
+      speKwhCount: g.speKwhCount,
+      speKwhOperating: g.speKwhOperating,
+      speKwhLuas: g.speKwhLuas,
       speEngines: Array.from(g.speEngines).sort(),
-      kwhPerJam: g.speOperating ? g.speKwh / g.speOperating : 0,
-      kwhPerHa: g.speLuas ? g.speKwh / g.speLuas : 0,
+      kwhPerJam: g.speKwhOperating ? g.speKwh / g.speKwhOperating : 0,
+      kwhPerHa: g.speKwhLuas ? g.speKwh / g.speKwhLuas : 0,
       // efisiensi score: higher Ha/Jam and lower Ltr/Ha is better (memakai rasio operasional diesel murni)
       efisiensiScore: opsHaPerJam / (dieselLtrPerHa || 1) * 100,
     });
@@ -1934,9 +1951,12 @@ function getIndexSolarView() {
     for (let i = 0; i < filteredData.length; i++) {
       const d = filteredData[i];
       let a = zp[d.engine];
-      if (!a) a = zp[d.engine] = { n: 0, jam: 0, solar: 0, luas: 0, kwh: 0 };
+      if (!a) a = zp[d.engine] = { n: 0, jam: 0, solar: 0, luas: 0, kwh: 0, kwhN: 0, kwhJam: 0, kwhLuas: 0 };
       a.n++; a.jam += d.operatingTime || 0; a.solar += d.solarTerpakai || 0; a.luas += d.luasSiram || 0;
-      a.kwh += d.kwh || 0;
+      if (kwhTercatat(d)) {
+        a.kwh += d.kwh || 0; a.kwhN++;
+        a.kwhJam += d.operatingTime || 0; a.kwhLuas += d.luasSiram || 0;
+      }
     }
     for (let i = 0; i < indexData.length; i++) {
       const r = indexData[i];
@@ -1962,10 +1982,13 @@ function getIndexSolarView() {
         zpSolar: z ? z.solar : 0,
         zpLuas: z ? z.luas : 0,
         zpKwh: z ? z.kwh : 0,
+        zpKwhCount: z ? z.kwhN : 0,
+        zpKwhOperating: z ? z.kwhJam : 0,
+        zpKwhLuas: z ? z.kwhLuas : 0,
         zpLtrPerJam: z && z.jam ? z.solar / z.jam : 0,
         zpLtrPerHa: z && z.luas ? z.solar / z.luas : 0,
-        zpKwhPerJam: z && z.jam ? z.kwh / z.jam : 0,
-        zpKwhPerHa: z && z.luas ? z.kwh / z.luas : 0
+        zpKwhPerJam: z && z.kwhJam ? z.kwh / z.kwhJam : 0,
+        zpKwhPerHa: z && z.kwhLuas ? z.kwh / z.kwhLuas : 0
       }));
     }
     const sorters = {
@@ -3233,31 +3256,32 @@ function renderSpeWilayah(stats) {
 
   const speStats = stats.filter(s => s.speCount > 0).sort((a, b) => b.speKwh - a.speKwh);
   const totalKwh = speStats.reduce((a, s) => a + (s.speKwh || 0), 0);
-  const totalSpeOperating = speStats.reduce((a, s) => a + (s.speOperating || 0), 0);
-  const totalSpeLuas = speStats.reduce((a, s) => a + (s.speLuas || 0), 0);
+  const totalKwhOperating = speStats.reduce((a, s) => a + (s.speKwhOperating || 0), 0);
+  const totalKwhLuas = speStats.reduce((a, s) => a + (s.speKwhLuas || 0), 0);
+  const totalKwhRecords = speStats.reduce((a, s) => a + (s.speKwhCount || 0), 0);
   const totalSpeCount = speStats.reduce((a, s) => a + (s.speCount || 0), 0);
   const uniqueEngines = new Set();
   speStats.forEach(s => (s.speEngines || []).forEach(e => uniqueEngines.add(e)));
 
-  const overallKwhPerJam = totalSpeOperating ? totalKwh / totalSpeOperating : 0;
-  const overallKwhPerHa = totalSpeLuas ? totalKwh / totalSpeLuas : 0;
+  const overallKwhPerJam = totalKwhOperating ? totalKwh / totalKwhOperating : 0;
+  const overallKwhPerHa = totalKwhLuas ? totalKwh / totalKwhLuas : 0;
 
   if (kpiEl) {
     kpiEl.innerHTML = `
       <div class="rounded-xl border border-purple-100 bg-white p-3.5 shadow-sm">
         <div class="text-[10px] font-semibold uppercase tracking-wider text-purple-700">Total Konsumsi Listrik</div>
         <div class="mt-1 text-[18px] font-bold text-slate-900">${formatInt(totalKwh)} <span class="text-[11px] font-medium text-purple-600">kWh</span></div>
-        <div class="mt-1 text-[10px] text-slate-500">dari ${formatInt(totalSpeCount)} record aktivitas SPE</div>
+        <div class="mt-1 text-[10px] text-slate-500">tercatat pada ${formatInt(totalKwhRecords)} dari ${formatInt(totalSpeCount)} aktivitas SPE</div>
       </div>
       <div class="rounded-xl border border-purple-100 bg-white p-3.5 shadow-sm">
         <div class="text-[10px] font-semibold uppercase tracking-wider text-purple-700">Konsumsi per Jam Op</div>
         <div class="mt-1 text-[18px] font-bold text-slate-900">${formatNumber(overallKwhPerJam, 2)} <span class="text-[11px] font-medium text-purple-600">kWh/jam</span></div>
-        <div class="mt-1 text-[10px] text-slate-500">total ${formatNumber(totalSpeOperating, 1)} jam operasi SPE</div>
+        <div class="mt-1 text-[10px] text-slate-500">${formatNumber(totalKwhOperating, 1)} jam dari aktivitas dengan kWh tercatat</div>
       </div>
       <div class="rounded-xl border border-purple-100 bg-white p-3.5 shadow-sm">
         <div class="text-[10px] font-semibold uppercase tracking-wider text-purple-700">Intensitas Listrik / Ha</div>
         <div class="mt-1 text-[18px] font-bold text-slate-900">${formatNumber(overallKwhPerHa, 2)} <span class="text-[11px] font-medium text-purple-600">kWh/Ha</span></div>
-        <div class="mt-1 text-[10px] text-slate-500">luas siram ${formatNumber(totalSpeLuas, 1)} Ha</div>
+        <div class="mt-1 text-[10px] text-slate-500">${formatNumber(totalKwhLuas, 1)} Ha pada aktivitas dengan kWh tercatat</div>
       </div>
       <div class="rounded-xl border border-purple-100 bg-white p-3.5 shadow-sm">
         <div class="text-[10px] font-semibold uppercase tracking-wider text-purple-700">Unit SPE Terpasang</div>
@@ -3274,12 +3298,14 @@ function renderSpeWilayah(stats) {
     }
     tbody.innerHTML = speStats.map(s => {
       let statusBadge = '';
-      if (s.speKwh > 0 && s.kwhPerJam > 1.0) {
-        statusBadge = '<span class="inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-amber-200">Tinggi (Beban Puncak)</span>';
-      } else if (s.speKwh > 0) {
-        statusBadge = '<span class="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-200">Normal Operasional</span>';
+      if (s.speKwhCount > 0 && s.speKwhCount < s.speCount) {
+        statusBadge = `<span class="inline-flex rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-medium text-sky-700 ring-1 ring-sky-200">Parsial (${formatInt(s.speKwhCount)}/${formatInt(s.speCount)} tercatat)</span>`;
+      } else if (s.speKwhCount > 0 && s.speKwh > 0 && s.kwhPerJam > 1.0) {
+        statusBadge = '<span class="inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-amber-200">Tinggi (beban puncak)</span>';
+      } else if (s.speKwhCount > 0) {
+        statusBadge = '<span class="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-200">Tercatat</span>';
       } else {
-        statusBadge = '<span class="inline-flex rounded-full bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200">kWh Belum Tercatat</span>';
+        statusBadge = '<span class="inline-flex rounded-full bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200">Belum tercatat</span>';
       }
       return `
         <tr class="hover:bg-purple-50/40 transition">
@@ -3310,7 +3336,7 @@ function calculateKPIsRaw() {
       biaya = 0, biayaSolar = 0, biayaUpah = 0, biayaAlat = 0, rpHaSum = 0, haHari = 0, haJam = 0,
       plan = 0, prep = 0, wait = 0, air = 0,
       dieselCount = 0, dieselLuas = 0, dieselOper = 0,
-      speCount = 0, speLuas = 0, speOper = 0, speKwh = 0;
+      speCount = 0, speLuas = 0, speOper = 0, speKwh = 0, speKwhOper = 0, speKwhLuas = 0, speKwhCount = 0;
   for (let i = 0; i < n; i++) {
     const d = data[i];
     // PRODUKTIVITAS, WAKTU & UTILISASI: SEMUA ENGINE TERHITUNG (DIESEL + ELEKTRIK SPE)
@@ -3327,9 +3353,14 @@ function calculateKPIsRaw() {
     const isSpe = d.jenisEngine === 'SPE' || (d.engine && d.engine.startsWith('SPE'));
     if (isSpe) {
       speCount++;
-      speKwh += d.kwh || 0;
       speLuas += d.luasSiram || 0;
       speOper += d.operatingTime || 0;
+      if (kwhTercatat(d)) {
+        speKwh += d.kwh || 0;
+        speKwhCount++;
+        speKwhLuas += d.luasSiram || 0;
+        speKwhOper += d.operatingTime || 0;
+      }
     } else {
       dieselCount++;
       dieselLuas += d.luasSiram || 0;
@@ -3376,8 +3407,11 @@ function calculateKPIsRaw() {
     speLuas,
     speOper,
     speKwh,
-    speKwhPerJam: speOper ? speKwh / speOper : 0,
-    speKwhPerHa: speLuas ? speKwh / speLuas : 0,
+    speKwhCount,
+    speKwhOper,
+    speKwhLuas,
+    speKwhPerJam: speKwhOper ? speKwh / speKwhOper : 0,
+    speKwhPerHa: speKwhLuas ? speKwh / speKwhLuas : 0,
     avgPlan: avg(plan),
     avgPrepare: avg(prep),
     avgWaiting: avg(wait),
@@ -3433,7 +3467,7 @@ function renderKPIs() {
     { label: 'Biaya Alat', value: `${formatInt(kpi.totalBiayaAlat/1000000)}`, unit: `Jt Rp • ${formatNumber(kpi.totalBiaya?kpi.totalBiayaAlat/kpi.totalBiaya*100:0,0)}%`, icon: 'settings' },
     { label: 'Biaya Rp/Ha', value: `${formatInt(kpi.rpPerHaOps)}`, unit: `Rp/Ha • ${formatNumber(kpi.totalLuasSiram,0)} Ha`, icon: 'calculator' },
     { label: 'Solar Ltr/Ha', value: `${formatNumber(kpi.opsSolarPerHa,1)}`, unit: 'L/Ha (Diesel)', icon: 'droplet' },
-    { label: 'Listrik Pompa SPE', value: `${formatInt(kpi.speKwh)}`, unit: `kWh • ${formatNumber(kpi.speKwhPerJam,2)} kWh/j`, icon: 'zap' },
+    { label: 'Listrik Pompa SPE', value: `${formatInt(kpi.speKwh)}`, unit: `kWh • ${formatNumber(kpi.speKwhPerJam,2)} kWh/j dari ${formatInt(kpi.speKwhCount)} catatan`, icon: 'zap' },
     { label: 'Air Terpakai', value: `${formatInt(kpi.totalAir)}`, unit: 'm³', icon: 'waves' },
   ];
   secondary.innerHTML = secCards.map(c => `
@@ -4193,12 +4227,13 @@ function renderSpeIndex(iv) {
   const totalSpeUnits = speRows.length;
   const speAktif = speRows.filter(r => r.aktif || (r.zpN && r.zpN > 0));
   const totalKwh = speRows.reduce((a, r) => a + (r.zpKwh || 0), 0);
-  const totalSpeJam = speRows.reduce((a, r) => a + (r.zpJam || 0), 0);
-  const totalSpeLuas = speRows.reduce((a, r) => a + (r.zpLuas || 0), 0);
+  const totalKwhRecords = speRows.reduce((a, r) => a + (r.zpKwhCount || 0), 0);
+  const totalKwhOperating = speRows.reduce((a, r) => a + (r.zpKwhOperating || 0), 0);
+  const totalKwhLuas = speRows.reduce((a, r) => a + (r.zpKwhLuas || 0), 0);
   const totalSpeAct = speRows.reduce((a, r) => a + (r.zpN || 0), 0);
 
-  const avgKwhPerJam = totalSpeJam ? totalKwh / totalSpeJam : 0;
-  const avgKwhPerHa = totalSpeLuas ? totalKwh / totalSpeLuas : 0;
+  const avgKwhPerJam = totalKwhOperating ? totalKwh / totalKwhOperating : 0;
+  const avgKwhPerHa = totalKwhLuas ? totalKwh / totalKwhLuas : 0;
 
   if (badgeEl) {
     badgeEl.textContent = `${totalSpeUnits} Unit SPE Terdaftar (${speAktif.length} Beroperasi)`;
@@ -4209,17 +4244,17 @@ function renderSpeIndex(iv) {
       <div class="rounded-xl border border-purple-100 bg-white p-3.5 shadow-sm">
         <div class="text-[10px] font-semibold uppercase tracking-wider text-purple-700">Total Konsumsi Listrik</div>
         <div class="mt-1 text-[18px] font-bold text-slate-900">${formatInt(totalKwh)} <span class="text-[11px] font-medium text-purple-600">kWh</span></div>
-        <div class="mt-1 text-[10px] text-slate-500">dari ${formatInt(totalSpeAct)} aktivitas ZPAS637</div>
+        <div class="mt-1 text-[10px] text-slate-500">tercatat pada ${formatInt(totalKwhRecords)} dari ${formatInt(totalSpeAct)} aktivitas</div>
       </div>
       <div class="rounded-xl border border-purple-100 bg-white p-3.5 shadow-sm">
         <div class="text-[10px] font-semibold uppercase tracking-wider text-purple-700">Rata-rata kWh / Jam</div>
         <div class="mt-1 text-[18px] font-bold text-slate-900">${formatNumber(avgKwhPerJam, 2)} <span class="text-[11px] font-medium text-purple-600">kWh/jam</span></div>
-        <div class="mt-1 text-[10px] text-slate-500">total ${formatNumber(totalSpeJam, 1)} jam kerja pompa</div>
+        <div class="mt-1 text-[10px] text-slate-500">${formatNumber(totalKwhOperating, 1)} jam dari aktivitas dengan kWh tercatat</div>
       </div>
       <div class="rounded-xl border border-purple-100 bg-white p-3.5 shadow-sm">
         <div class="text-[10px] font-semibold uppercase tracking-wider text-purple-700">Intensitas Listrik / Ha</div>
         <div class="mt-1 text-[18px] font-bold text-slate-900">${formatNumber(avgKwhPerHa, 2)} <span class="text-[11px] font-medium text-purple-600">kWh/Ha</span></div>
-        <div class="mt-1 text-[10px] text-slate-500">total ${formatNumber(totalSpeLuas, 1)} Ha tersiram</div>
+        <div class="mt-1 text-[10px] text-slate-500">${formatNumber(totalKwhLuas, 1)} Ha pada aktivitas dengan kWh tercatat</div>
       </div>
       <div class="rounded-xl border border-purple-100 bg-white p-3.5 shadow-sm">
         <div class="text-[10px] font-semibold uppercase tracking-wider text-purple-700">Status Bahan Bakar</div>
@@ -4238,10 +4273,12 @@ function renderSpeIndex(iv) {
       let statusCatatan = '';
       if (!r.aktif && (!r.zpN || r.zpN === 0)) {
         statusCatatan = '<span class="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">Standby / Tidak ada siram</span>';
-      } else if (r.zpKwh > 0) {
+      } else if (r.zpKwhCount > 0 && r.zpKwhCount < (r.zpN || 0)) {
+        statusCatatan = `<span class="inline-flex rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-medium text-sky-700">Parsial: ${formatInt(r.zpKwhCount)}/${formatInt(r.zpN)} tercatat</span>`;
+      } else if (r.zpKwhCount > 0) {
         statusCatatan = `<span class="inline-flex rounded-full bg-purple-50 px-2 py-0.5 text-[10px] font-semibold text-purple-700 ring-1 ring-purple-200">Terukur (${formatNumber(r.zpKwhPerJam, 2)} kWh/j)</span>`;
       } else {
-        statusCatatan = '<span class="inline-flex rounded-full bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600">Mulai Dicatat Okt 2026</span>';
+        statusCatatan = '<span class="inline-flex rounded-full bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600">Belum tercatat</span>';
       }
 
       return `
@@ -6122,6 +6159,15 @@ let _dqToastSig = null;
 let _dqActiveCat = 'all';
 let _dqSearchQuery = '';
 
+// Audit hanya menormalkan/menghitung fallback di tampilan. Spreadsheet sumber tidak
+// ditulis otomatis; bedakan kasus yang benar-benar masih perlu diperbaiki.
+function _dqStatusPenanganan(issue) {
+  const detail = String(issue && issue.autoHealedDesc || '');
+  if (!issue || issue.autoHealed === false) return { label: 'Perlu perbaikan sheet', cls: 'bg-amber-100 text-amber-800' };
+  if (/tetap dimuat|penandaan anomali/i.test(detail)) return { label: 'Ditandai; nilai asli dipakai', cls: 'bg-purple-100 text-purple-800' };
+  return { label: 'Fallback dashboard; sheet tetap', cls: 'bg-sky-100 text-sky-800' };
+}
+
 function renderDQBADGE() {
   const badge = document.getElementById('dqBadge');
   if (!badge) return;
@@ -6144,7 +6190,7 @@ function renderDQBADGE() {
     for (const s of Object.keys(dqRingkasan.sheet || {})) totTitik += dqRingkasan.sheet[s].total || 0;
     if (totTitik > 0) rincian.push(`${formatInt(totTitik)} nilai titik`);
     if (dqRingkasan.luar && dqRingkasan.luar.total) rincian.push(`${formatInt(dqRingkasan.luar.total)} di luar batas`);
-    badge.title = `Audit Kualitas Data: ${formatInt(total)} data error / janggal (${rincian.join(', ')}). Seluruh data telah di-autoheal oleh dashboard. Klik untuk rincian & rekomendasi perbaikan sheet.`;
+    badge.title = `Audit Kualitas Data: ${formatInt(total)} temuan (${rincian.join(', ')}). Dashboard dapat memakai fallback, tetapi tidak mengubah spreadsheet sumber. Klik untuk rincian & rekomendasi.`;
   } catch (e) {}
   refreshIcons();
 
@@ -6175,13 +6221,13 @@ function copyDQIssues() {
   const issues = dqRingkasan.issues;
   let md = `# LAPORAN AUDIT KUALITAS DATA SPREADSHEET PG2\n`;
   md += `Waktu Audit: ${new Date().toLocaleString('id-ID')}\n`;
-  md += `Total Temuan: ${issues.length} data error / janggal (Seluruhnya telah di-autoheal oleh dashboard)\n\n`;
-  md += `| No | Sheet | Sel | Kolom | Kategori | Kesalahan | Nilai di Sheet | Status Dashboard | Rekomendasi PIC Spreadsheet |\n`;
+  md += `Total Temuan: ${issues.length} data error / janggal. Dashboard tidak menulis perubahan ke spreadsheet sumber; periksa status dan rekomendasi tiap temuan.\n\n`;
+  md += `| No | Sheet | Sel | Kolom | Kategori | Kesalahan | Nilai di Sheet | Penanganan dashboard (sheet tidak diubah) | Rekomendasi PIC Spreadsheet |\n`;
   md += `|:--:|:-----:|:---:|:-----:|:--------:|:----------|:--------------:|:-----------------|:----------------------------|\n`;
   issues.forEach((iss, i) => {
     md += `| ${i + 1} | ${iss.sheet} | ${iss.huruf}${iss.baris} | ${iss.kolom} (${iss.huruf}) | ${iss.tipeLabel} | ${iss.kesalahan.replace(/\|/g, '/')} | ${iss.nilai} | ${iss.autoHealedDesc.replace(/\|/g, '/')} | ${iss.rekomendasi.replace(/\|/g, '/')} |\n`;
   });
-  md += `\n*Catatan: Nilai-nilai di atas telah otomatis dinormalisasi / di-autoheal oleh engine dashboard PG2 Irrigation sehingga seluruh metrik KPI, chart, dan analisa biaya tetap 100% akurat.*`;
+  md += `\n*Catatan: Dashboard dapat memakai nilai fallback atau memberi penandaan agar analisa tetap berjalan. Spreadsheet sumber tidak diubah; hasil fallback bukan pengganti verifikasi dan perbaikan data di sheet.*`;
 
   const fallbackCopy = (text, count) => {
     const ta = document.createElement('textarea');
@@ -6211,7 +6257,7 @@ function copyDQIssues() {
 function downloadDQCsv() {
   if (!dqRingkasan || !dqRingkasan.issues || !dqRingkasan.issues.length) return;
   const issues = dqRingkasan.issues;
-  const headers = ['No', 'Sheet', 'Baris', 'Kolom', 'Huruf Kolom', 'Sel', 'Kategori', 'Nilai Aktual', 'Kesalahan', 'Auto Healing Dashboard', 'Rekomendasi PIC Sheet', 'Konteks'];
+  const headers = ['No', 'Sheet', 'Baris', 'Kolom', 'Huruf Kolom', 'Sel', 'Kategori', 'Nilai Aktual', 'Kesalahan', 'Penanganan Dashboard (Sheet Tidak Diubah)', 'Rekomendasi PIC Sheet', 'Konteks'];
   const escCsv = (v) => {
     const s = String(v == null ? '' : v);
     if (s.includes('"') || s.includes(',') || s.includes('\n')) return '"' + s.replace(/"/g, '""') + '"';
@@ -6281,6 +6327,7 @@ function renderDQCards(container, cat, query) {
     const isKosong = iss.tipe === 'kosong';
     const borderCls = isRumus ? 'border-rose-200/80 bg-rose-50/40' : (isKosong ? 'border-amber-200/80 bg-amber-50/40' : (isOutlier ? 'border-purple-200/80 bg-purple-50/40' : 'border-orange-200/80 bg-orange-50/40'));
     const badgeColor = isRumus ? 'bg-rose-100 text-rose-800' : (isKosong ? 'bg-amber-100 text-amber-800' : (isOutlier ? 'bg-purple-100 text-purple-800' : 'bg-orange-100 text-orange-800'));
+    const handling = _dqStatusPenanganan(iss);
 
     html += `<div class="rounded-xl border ${borderCls} p-3.5 shadow-xs transition hover:shadow-soft">
       <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/60 pb-2">
@@ -6293,7 +6340,7 @@ function renderDQCards(container, cat, query) {
         </div>
         <div class="flex items-center gap-1.5">
           <span class="rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${badgeColor}">${esc(iss.tipeLabel)}</span>
-          <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">🛡️ Auto-healed</span>
+          <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold ${handling.cls}">${esc(handling.label)}</span>
         </div>
       </div>
       <div class="mt-2.5 space-y-2 text-[11px]">
@@ -6305,7 +6352,7 @@ function renderDQCards(container, cat, query) {
         </div>
         ${iss.batas ? `<div class="leading-relaxed text-slate-600"><span class="font-semibold text-slate-800">Batas wajar:</span> ${formatInt(iss.batas[0])}&ndash;${formatInt(iss.batas[1])}. Nilai terdeteksi: <span class="font-mono font-bold text-rose-700">${esc(tulisAngka(iss.nilai))}</span>.</div>` : ''}
         <div class="rounded-lg border border-emerald-200/70 bg-emerald-50/80 p-2 text-emerald-950">
-          <div class="font-bold flex items-center gap-1 text-emerald-900"><i data-lucide="shield-check" class="h-3.5 w-3.5 text-emerald-600"></i> Auto-healing Dashboard:</div>
+          <div class="font-bold flex items-center gap-1 text-emerald-900"><i data-lucide="shield-check" class="h-3.5 w-3.5 text-emerald-600"></i> Penanganan di dashboard (sheet tidak diubah):</div>
           <div class="mt-0.5 leading-relaxed text-emerald-900/90">${esc(iss.autoHealedDesc)}</div>
         </div>
         <div class="rounded-lg border border-indigo-200/70 bg-indigo-50/80 p-2 text-indigo-950">
@@ -6485,10 +6532,10 @@ function openDQPanel() {
     <div class="mb-4 rounded-xl border border-amber-200/80 bg-amber-50/60 p-4 shadow-xs">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="text-[13px] font-bold text-slate-900">Sheet ZPAS637 &bull; ${formatInt(nTot)} data bermasalah terdeteksi</span>
-        <span class="rounded-full bg-emerald-100 px-2.5 py-0.5 font-mono text-[10px] font-bold text-emerald-800">100% Auto-healed di Dashboard</span>
+        <span class="rounded-full bg-slate-100 px-2.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">Spreadsheet sumber tidak diubah</span>
       </div>
       <div class="mt-1 text-[11px] text-slate-600 leading-relaxed">
-        ${rincianParts.join(' • ')}. Seluruh nilai telah dipulihkan otomatis sehingga metrik tetap akurat. Klik tombol <b>Salin</b> untuk membagikan daftar sel yang perlu diperbaiki ke PIC spreadsheet.
+        ${rincianParts.join(' • ')}. Dashboard dapat memakai fallback untuk sebagian metrik, tetapi sumber spreadsheet tidak diperbaiki otomatis. Tinjau status dan rekomendasi sebelum memperbaiki sel. Klik <b>Salin</b> untuk membagikan daftar ke PIC spreadsheet.
       </div>
     </div>
     <div id="dqCardsContainer" class="space-y-3"></div>
@@ -6516,7 +6563,7 @@ function _dqSetelahParse(fromCache, awal) {
     for (const s of Object.keys(dqRingkasan.sheet || {})) totTitik += dqRingkasan.sheet[s].total || 0;
     if (totTitik > 0) parts.push(`${formatInt(totTitik)} nilai titik`);
     if (dqRingkasan.luar && dqRingkasan.luar.total) parts.push(`${formatInt(dqRingkasan.luar.total)} di luar batas`);
-    showToast(`Pusat Audit Data: Ditemukan ${formatInt(dqRingkasan.total)} data error / janggal (${parts.join(', ')}). Seluruh data telah di-autoheal oleh dashboard. Klik badge header untuk detail perbaikan sheet.`, 'warn', 10000, {
+    showToast(`Pusat Audit Data: ditemukan ${formatInt(dqRingkasan.total)} temuan (${parts.join(', ')}). Dashboard mungkin memakai fallback; spreadsheet sumber tidak diubah. Tinjau detail dan rekomendasi perbaikan.`, 'warn', 10000, {
       aksi: [
         { label: 'Repair spreadsheet', ikon: 'wrench', run: () => bukaRepairPanel() },
         { label: 'Lihat rincian', ikon: 'clipboard-list', run: () => openDQPanel() }
