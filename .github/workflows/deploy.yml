@@ -29,6 +29,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
+      - name: Install locked tooling and run regression gate
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npm test
       # v1.9.0: bangun ulang CSS Tailwind statis + minify app.js
       # (hapus ~100 KB Play CDN render-blocking; hemat ~35% ukuran JS)
       #
@@ -39,10 +44,7 @@ jobs:
       - name: Build CSS statis + minify JS
         run: |
           set -euo pipefail
-          npm install --no-save tailwindcss@3.4.13 terser@5.39.0 --no-audit --no-fund
-          ./node_modules/.bin/tailwindcss -i ./assets/tailwind.input.css -o ./assets/tailwind.css --minify
-          ./node_modules/.bin/terser ./app.js -c -m -o ./app.min.js
-          node --check ./app.min.js
+          npm run build
           ls -la ./assets/tailwind.css ./app.min.js ./app.js
       # Penjaga: CSS yang kehilangan utility akan membuat SELURUH halaman tanpa gaya,
       # dan itu tidak terlihat dari status build yang "hijau". Pernah terjadi

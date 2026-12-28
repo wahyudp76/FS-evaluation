@@ -52,6 +52,13 @@ for (const shortcut of manifest.shortcuts || []) {
 console.log('OK: PWA shortcuts target existing dashboard tabs');
 // Audit-status copy must distinguish dashboard fallback from a sheet repair.
 const appSource = fs.readFileSync('app.js','utf8');
+const swSource = fs.readFileSync('sw.js','utf8');
+const appVersion = html.match(/<meta name="app-version" content="v([^\"]+)"/)?.[1];
+const swVersion = swSource.match(/const VERSION = 'v([^']+)'/)?.[1];
+assert.ok(appVersion, 'HTML must declare the app version');
+assert.equal(swVersion, appVersion, 'service-worker cache version must match app version');
+assert.equal(html.split(`app.js?v=${appVersion}`).length - 1, 2, 'preload and app script cache-bust versions must match');
+assert.match(appSource, new RegExp('v' + appVersion + ' —'));
 assert.deepEqual(JSON.parse(run(`JSON.stringify([
   _dqStatusPenanganan({autoHealed:false,autoHealedDesc:'Data wajib tidak terisi'}),
   _dqStatusPenanganan({autoHealed:'Tetap dimuat dengan penandaan anomali batas wajar.',autoHealedDesc:'Tetap dimuat dengan penandaan anomali batas wajar.'}),
@@ -148,7 +155,11 @@ context.csv = [liveSourceHead,blankKwhRow].map(r=>r.map(csvField).join(',')).joi
 run('globalThis.blankKwhResult=buildRows(csv,null,null)');
 assert.equal(context.blankKwhResult[0].kwh,0);
 assert.equal(context.blankKwhResult[0].kwhRecorded,false);
-console.log('OK: empty source kWh remains distinguishable from a recorded zero');
+assert.equal(run("EXPORT_COLS.find(c=>c[0]==='Kosumsi kWh')[1](blankKwhResult[0])"),'');
+assert.equal(run("EXPORT_COLS.find(c=>c[0]==='Kosumsi kWh')[1](result[0])"),0);
+assert.equal(run("detailCell(DETAIL_COLS.find(c=>c.s==='kwh'), blankKwhResult[0])"),'<span class="text-slate-300">—</span>');
+assert.equal(run("detailCell(DETAIL_COLS.find(c=>c.s==='kwh'), result[0])"),'0,0');
+console.log('OK: empty source kWh stays blank in details/export while a recorded zero remains zero');
 // Non-SPE rows with kWh exist in the live sheet. They must not enter SPE metrics.
 run(`filteredData = [
  {wilayah:'AW1',engine:'SPE001',jenisEngine:'SPE',kwh:100,kwhRecorded:true,operatingTime:10,luasSiram:5},
@@ -192,3 +203,44 @@ close(context.snapshot.totalSolar,209);
 close(context.snapshot.totalBiaya,8654948);
 close(context.snapshot.totalAir,880);
 console.log('OK: 29-Nov-2026 six-row sheet snapshot matches dashboard KPI calculations');
+// Overlay completeness: grouped-date response counts must match the primary CSV month distribution.
+context.dateOverlay = wrap([{c:[{v:2026},{v:10},{v:2}]}]);
+context.monthCounts = Array(12).fill(0); context.monthCounts[10] = 2;
+assert.ok(run('parseDatesJSON(dateOverlay, monthCounts)'));
+context.monthCounts[10] = 3;
+assert.equal(run('parseDatesJSON(dateOverlay, monthCounts)'), null);
+console.log('OK: inconsistent month/year overlay coverage is rejected instead of applied');
+// Saved filter presets are local-device state (not URL state) and round-trip the relevant filters.
+run(`filters.start=parseLocalDate('2026-11-01'); filters.end=parseLocalDate('2026-11-30');
+  filters.months=new Set([10]); filters.year='2026'; filters.wilayah=new Set(['AW1']);
+  filters.jenisEngine=new Set(['SPE']); filters.powerEngine=new Set(['220']); filters.search='engine 7';
+  globalThis.savedViewOk=saveCurrentView();`);
+assert.equal(context.savedViewOk, true);
+run(`filters.start=null; filters.end=null; filters.months.clear(); filters.year='all'; filters.wilayah.clear();
+  filters.jenisEngine.clear(); filters.powerEngine.clear(); filters.search=''; globalThis.restoredViewOk=restoreSavedView();`);
+assert.equal(context.restoredViewOk, true);
+assert.deepEqual(JSON.parse(run('JSON.stringify(snapshotFilters())')), {
+  start:'2026-11-01', end:'2026-11-30', months:[10], year:'2026', wilayah:['AW1'], jenisEngine:['SPE'], powerEngine:['220'], search:'engine 7'
+});
+assert.equal(store.has('pg2-saved-view-v1'), true);
+console.log('OK: saved filter views round-trip from local storage without URL sharing');
+// Export includes reproducible source/filter provenance in regular rectangular CSV columns.
+context.exportHeader = run('buildExportCSV([]).split("\\r\\n")[0]');
+for (const label of ['Ekspor dibuat (UTC)','Rentang tanggal filter','Filter aktif','Sumber data','Data diperbarui (UTC)']) {
+  assert.ok(context.exportHeader.includes(label), `missing export metadata column: ${label}`);
+}
+console.log('OK: CSV export contains timestamp, active filters, source, and source update metadata');
+// Per-source freshness is visible separately from the primary sheet status.
+const healthNodes = {'#lastSync':{title:''}, '#overlayHealth':{title:'',textContent:''}};
+context.document.querySelector = selector => healthNodes[selector] || null;
+run("setSourceHealth('main','ready'); setSourceHealth('dates','ready'); setSourceHealth('exact','unavailable'); setSourceHealth('index','cache')");
+assert.equal(healthNodes['#overlayHealth'].textContent,'2/3 data pendukung');
+assert.match(healthNodes['#overlayHealth'].title,/Operating Time eksak: tidak tersedia/);
+assert.match(healthNodes['#lastSync'].title,/utama siap/);
+assert.match(html,/id="btnSaveView"/); assert.match(html,/id="btnRestoreView"/); assert.match(html,/id="overlayHealth"/);
+console.log('OK: main/overlay health are independent and local saved-view controls are present');
+// Even equal-length operating-time overlays are rejected if row values no longer line up.
+context.overlay = Array(6).fill('999').join(',');
+run('globalThis.misalignedRows=buildRows(csv,null,overlay)');
+assert.equal(context.misalignedRows[0].operatingTime,3);
+console.log('OK: equal-length but misaligned Operating Time overlay falls back to aligned CSV values');
