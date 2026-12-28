@@ -1,0 +1,14 @@
+{
+  "name": "pg2-irrigation-dashboard",
+  "version": "1.23.47",
+  "private": true,
+  "description": "Static Google Sheets dashboard build and regression test tooling",
+  "scripts": {
+    "test": "node --check app.js && node --check sw.js && node tests/audit.cjs && node tests/sheets-loader.cjs",
+    "build": "tailwindcss -i ./assets/tailwind.input.css -o ./assets/tailwind.css --minify && terser ./app.js -c -m -o ./app.min.js && node --check ./app.min.js"
+  },
+  "devDependencies": {
+    "tailwindcss": "3.4.13",
+    "terser": "5.39.0"
+  }
+}

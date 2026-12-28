@@ -1,5 +1,5 @@
 // PG2 Irrigation Evaluation Dashboard - ZPAS637
-// v1.23.45 — kWh kosong dibedakan dari nol; rasio & status SPE hanya memakai aktivitas dengan pembacaan kWh.
+// v1.23.47 — status sumber/overlay, validasi cakupan, ekspor ber-metadata & tampilan tersimpan lokal.
 // Auto-sync to Google Sheets ID: 1mhXxr7cfdnS-A_gJ6E4aixGRSzINdGP94orr-2lL45o
 // v1.23.31 — Audit putaran 3: (1) deep link hidup — mengganti/menempel hash (#utilisasi,
 //            #biaya, ...) pada tab yang sudah terbuka kini benar-benar memindahkan tab
@@ -117,6 +117,7 @@ let dataVersion = 0;                 // naik setiap filteredData berubah -> inva
 const memoStore = new Map();
 let dirtyTabs = new Set(TAB_IDS);    // tab yang perlu render ulang
 let lastMeta = null;                 // {sig, ts, rows}
+const sourceHealth = { main: { state: 'unknown', checkedAt: 0 }, dates: { state: 'unknown', checkedAt: 0 }, exact: { state: 'unknown', checkedAt: 0 }, index: { state: 'unknown', checkedAt: 0 } };
 let syncTimer = null, syncFailures = 0, isSyncing = false;
 let dataSource = 'live';             // Google Sheets | cache | sample
 let spreadsheetLoadGeneration = 0;   // mencegah overlay lama menimpa hasil sync yang lebih baru
@@ -736,21 +737,25 @@ function toNumFast(v) {
 // Peta (bulan -> tahun) dari query `group by year(B), month(B)`.
 // gviz memakai bulan 0-based: Date(2026,9,31) = 31 Okt 2026.
 // Hasil: [Tahun, Tahun, ...] berindeks bulan 0..11; null bila tidak ada data.
-function parseDatesJSON(text) {
+function parseDatesJSON(text, expectedCounts) {
   const m = text.match(/setResponse\(([\s\S]+)\)/);
   if (!m) return null;
   let j;
   try { j = JSON.parse(m[1]); } catch (e) { return null; }
   const rows = (j.table && j.table.rows) || [];
   const peta = new Array(12).fill(null);
+  const actualCounts = new Array(12).fill(0);
   for (let i = 0; i < rows.length; i++) {
     const c = rows[i].c || [];
     const th = c[0] && typeof c[0].v === 'number' ? c[0].v : null;
     const bl = c[1] && typeof c[1].v === 'number' ? c[1].v : null;   // 0-based
     if (th === null || bl === null || bl < 0 || bl > 11) continue;
+    const count = c[2] && typeof c[2].v === 'number' ? c[2].v : null;
+    if (count !== null) actualCounts[bl] += count;
     // bila satu bulan punya >1 tahun, ambil tahun terbesar (data terbaru)
     if (peta[bl] === null || th > peta[bl]) peta[bl] = th;
   }
+  if (expectedCounts && actualCounts.some((n, month) => n !== expectedCounts[month])) return null;
   return peta.some(v => v !== null) ? peta : null;
 }
 
@@ -832,7 +837,21 @@ function buildRows(csvText, datesText, exactOper) {
   // Peta (bulan -> tahun) untuk memberi tahun pada tanggal CSV ("31-Okt").
   // v1.23.1: query `group by` hanya < 1 KB dan tidak lagi bergantung pada jumlah baris.
   let yearOfMonth = null;
-  if (datesText) { try { yearOfMonth = parseDatesJSON(datesText); } catch (e) { console.warn('parse tanggal gagal', e); } }
+  if (datesText) {
+    try {
+      // Overlay tanggal harus punya cakupan jumlah record per bulan yang sama dengan CSV.
+      // Jika sheet berubah di antara dua request, abaikan overlay daripada memberi tahun salah.
+      const expectedCounts = new Array(12).fill(0);
+      const dateCol = idx['Date'];
+      for (let r = 1; r < rows.length; r++) {
+        const raw = dateCol === undefined ? '' : String(rows[r][dateCol] || '').trim();
+        const parsed = parseShortDate(raw, new Date().getFullYear());
+        if (parsed) expectedCounts[parsed.getMonth()]++;
+      }
+      yearOfMonth = parseDatesJSON(datesText, expectedCounts);
+      if (!yearOfMonth) console.warn('[data] overlay tanggal diabaikan: cakupan bulanan tidak cocok dengan CSV utama');
+    } catch (e) { console.warn('parse tanggal gagal', e); }
+  }
   if (yearOfMonth) {
     let adaTahun = false;
     for (let i = 0; i < 12; i++) if (yearOfMonth[i]) { adaTahun = true; break; }
@@ -879,6 +898,21 @@ function buildRows(csvText, datesText, exactOper) {
         cSolarHa = I('Solar Ltr/Ha') !== undefined ? I('Solar Ltr/Ha') : I('Ltr/Ha'), cJEng = I('Jenis Engine'),
         cBulan = I('R Bulan');
   need('Date'); need('Wilayah'); need('Luas Siram'); need('Biaya Total');
+
+  // Exact Operating Time datang dari request terpisah. Cocokkan nilai bulat CSV
+  // tiap baris sebelum memakai overlay; perubahan urutan/snapshot biasanya membuat
+  // pasangan berbeda dan seluruh overlay ditolak, bukan ditempel ke aktivitas lain.
+  if (exactArr && cOper === 12) {
+    for (let i = 0; i < exactArr.length; i++) {
+      const exactValue = Number(exactArr[i]);
+      const csvValue = toNumFast(rows[i + 1] && rows[i + 1][cOper]);
+      if (exactArr[i] !== '' && isFinite(exactValue) && Math.abs(exactValue - csvValue) > 0.51) {
+        console.warn('[data] overlay Operating Time diabaikan: nilai tidak selaras dengan CSV pada baris', i + 2);
+        exactArr = null;
+        break;
+      }
+    }
+  }
 
   const out = [];
   let badOverlay = 0;
@@ -1434,18 +1468,20 @@ function fingerprint(text) {
 async function refreshIndexSolarIfChanged() {
   try {
     const csv = await fetchText(INDEX_URL, 12000);
-    if (!csv) return;
+    if (!csv) { setSourceHealth('index', 'unavailable'); return; }
     const sig = fingerprint(csv);
-    if (sig === indexAppliedSig) return;
+    if (sig === indexAppliedSig) { setSourceHealth('index', 'ready'); return; }
     const parsed = parseIndexSolar(csv);
     indexData = parsed;
     indexAppliedSig = sig;
+    setSourceHealth('index', 'ready');
     indexVersion++;
     dirtyTabs.add('indexsolar');
     cachePut(INDEX_URL, csv);
     if (currentTab === 'indexsolar') renderTab('indexsolar');
     console.debug('[sync] Index Solar diperbarui tanpa unduh ulang ZPAS637');
   } catch (error) {
+    setSourceHealth('index', 'unavailable');
     console.debug('[sync] pemeriksaan Index Solar gagal', error && error.message);
   }
 }
@@ -1533,6 +1569,35 @@ function powerEngineBersih(nilai) {
   const n = parseFloat(v.replace(',', '.'));
   if (isFinite(n) && n > 0) return String(Math.round(n * 10) / 10);
   return '-';
+}
+
+const SAVED_VIEW_KEY = 'pg2-saved-view-v1';
+function snapshotFilters() {
+  return {
+    start: filters.start ? formatDateISO(filters.start) : '', end: filters.end ? formatDateISO(filters.end) : '',
+    months: [...filters.months], year: filters.year,
+    wilayah: [...filters.wilayah], jenisEngine: [...filters.jenisEngine], powerEngine: [...filters.powerEngine],
+    search: filters.search
+  };
+}
+function saveCurrentView() {
+  try { localStorage.setItem(SAVED_VIEW_KEY, JSON.stringify(snapshotFilters())); return true; }
+  catch (e) { return false; }
+}
+function restoreSavedView() {
+  let view;
+  try { view = JSON.parse(localStorage.getItem(SAVED_VIEW_KEY) || 'null'); } catch (e) { return false; }
+  if (!view || !Array.isArray(view.months) || !Array.isArray(view.wilayah)) return false;
+  filters.start = view.start ? parseLocalDate(view.start) : null;
+  filters.end = view.end ? parseLocalDate(view.end) : null;
+  filters.months = new Set(view.months.filter(n => Number.isInteger(n) && n >= 0 && n <= 11));
+  filters.year = String(view.year || 'all');
+  filters.wilayah = new Set(view.wilayah.map(String));
+  filters.jenisEngine = new Set(Array.isArray(view.jenisEngine) ? view.jenisEngine.map(String) : []);
+  filters.powerEngine = new Set(Array.isArray(view.powerEngine) ? view.powerEngine.map(String) : []);
+  filters.search = String(view.search || '');
+  _tglIkutiLive = false;
+  return true;
 }
 
 function applyFilters() {
@@ -3131,7 +3196,7 @@ function renderWilayahDetail() {
           <div><span class="text-slate-400">Jam Op</span><div class="font-medium">${formatNumber(s.avgOperating,1)}h</div></div>
           <div><span class="text-slate-400">Util</span><div class="font-medium ${s.avgUtilization>=70?'text-emerald-600':'text-amber-600'}">${formatNumber(s.avgUtilization,1)}%</div></div>
         </div>
-        ${s.speCount ? `<div class="mt-2 pt-2 border-t border-slate-200/60 flex items-center justify-between text-[10px] text-purple-700 font-medium"><span>Listrik SPE (${s.speCount} unit)</span><span>${formatInt(s.speKwh)} kWh • ${formatNumber(s.kwhPerJam, 2)} kWh/j</span></div>` : ''}
+        ${s.speCount ? `<div class="mt-2 pt-2 border-t border-slate-200/60 flex items-center justify-between text-[10px] text-purple-700 font-medium"><span>Listrik SPE (${formatInt(s.speKwhCount || 0)}/${formatInt(s.speCount)} aktivitas kWh tercatat)</span><span>${formatInt(s.speKwh)} kWh • ${formatNumber(s.kwhPerJam, 2)} kWh/j</span></div>` : ''}
       </div>
     `).join('');
   }
@@ -5546,7 +5611,7 @@ function detailCell(col, d) {
     case 'n3': return formatNumber(v, 3);
     case 'n2b': return formatNumber(v, 2);
     case 'i0': return formatInt(v);
-    case 'kwh': return (v !== undefined && v !== null && v > 0) ? formatNumber(v, 1) : (d.jenisEngine === 'SPE' ? '0,0' : '-');
+    case 'kwh': return kwhTercatat(d) ? formatNumber(v || 0, 1) : '<span class="text-slate-300">—</span>';
     case 'pct': return formatNumber(v, 1) + '%';
     case 'rp': return formatRupiah(v);
     case 'util': {
@@ -5913,7 +5978,32 @@ function initFiltersUI() {
     });
   }
   renderMonthChips();
-  // v1.23.29 — Tanggal "Dari" sesudah "Sampai" membuat dashboard kosong tanpa penjelasan
+  const saveViewBtn = $('#btnSaveView'), restoreViewBtn = $('#btnRestoreView');
+  if (saveViewBtn) saveViewBtn.addEventListener('click', () => {
+    const ok = saveCurrentView();
+    showToast(ok ? 'Tampilan filter disimpan di perangkat ini.' : 'Tidak dapat menyimpan tampilan filter.', ok ? 'success' : 'error', 3500);
+  });
+  if (restoreViewBtn) restoreViewBtn.addEventListener('click', () => {
+    if (!restoreSavedView()) { showToast('Belum ada tampilan tersimpan di perangkat ini.', 'info', 3000); return; }
+    const start = $('#filterStart'), end = $('#filterEnd'), year = $('#filterYear'), search = $('#filterSearch');
+    if (start) start.value = filters.start ? formatDateISO(filters.start) : '';
+    if (end) end.value = filters.end ? formatDateISO(filters.end) : '';
+    if (year) year.value = filters.year;
+    if (search) search.value = filters.search;
+    const monthDropdown = $('#filterMonthDropdown'); if (monthDropdown) monthDropdown.value = 'all';
+    $$('.month-btn').forEach(b => {
+      const on = filters.months.has(Number(b.dataset.month));
+      b.classList.toggle('bg-emerald-600', on); b.classList.toggle('text-white', on);
+      b.classList.toggle('border-emerald-600', on); b.classList.toggle('bg-white', !on);
+      b.classList.toggle('text-slate-600', !on); b.classList.toggle('border-slate-200', !on);
+    });
+    $$('.wilayah-cb').forEach(cb => { cb.checked = filters.wilayah.has(cb.value); });
+    $$('.jenis-cb').forEach(cb => { cb.checked = filters.jenisEngine.has(cb.value); });
+    $$('.power-cb').forEach(cb => { cb.checked = filters.powerEngine.has(cb.value); });
+    currentPage = 1; updateAll(); renderMonthChips();
+    showToast('Tampilan filter lokal dipulihkan.', 'success', 3000);
+  });
+  // v1.23.29 — Tanggal "Dari sesudah "Sampai" membuat dashboard kosong tanpa penjelasan
   // (semua baris tersaring keluar, dan pengguna tidak tahu mengapa). Sekarang tanggal
   // pasangannya ikut digeser agar rentangnya selalu sah, disertai pemberitahuan.
   $('#filterStart').addEventListener('change', e=>{
@@ -6134,7 +6224,7 @@ const EXPORT_COLS = [
   ['Total Avail', d=>d.totalAvail], ['Total Time', d=>d.totalTime], ['% Availability', d=>d.availability],
   ['% Utilization', d=>d.utilization], ['Air', d=>d.air], ['Solar Terpakai (ltr)', d=>d.solarTerpakai],
   ['Biaya Solar (Std)', d=>d.biayaSolar], ['Biaya Upah', d=>d.biayaUpah], ['Biaya Alat', d=>d.biayaAlat],
-  ['Biaya Total', d=>d.biayaTotal], ['Rp/Ha', d=>d.rpPerHa], ['Kosumsi kWh', d=>d.kwh], ['Ha/Hari', d=>d.haPerHari],
+  ['Biaya Total', d=>d.biayaTotal], ['Rp/Ha', d=>d.rpPerHa], ['Kosumsi kWh', d=>kwhTercatat(d) ? d.kwh : ''], ['Ha/Hari', d=>d.haPerHari],
   ['Ha/Jam', d=>d.haPerJam], ['Solar Ltr/jam', d=>d.solarPerJam], ['Solar Ltr/Ha', d=>d.solarPerHa],
   ['Jenis Engine', d=>d.jenisEngine],
   ['Power Engine', d=>d.powerEngine]   // v1.23.23
@@ -6144,12 +6234,26 @@ function csvCell(v) {
   return (s.indexOf(',') !== -1 || s.indexOf('"') !== -1 || s.indexOf('\n') !== -1 || s.indexOf(';') !== -1)
     ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
+function exportFilterMetadata() {
+  const dateRange = `${filters.start ? formatDateISO(filters.start) : '—'} s.d. ${filters.end ? formatDateISO(filters.end) : '—'}`;
+  const groups = [
+    filters.wilayah.size ? `Wilayah: ${[...filters.wilayah].sort().join('|')}` : '',
+    filters.jenisEngine.size ? `Jenis engine: ${[...filters.jenisEngine].sort().join('|')}` : '',
+    filters.powerEngine.size ? `Power: ${[...filters.powerEngine].sort().join('|')}` : '',
+    filters.months.size ? `Bulan: ${[...filters.months].sort((a,b)=>a-b).join('|')}` : '',
+    filters.year !== 'all' ? `Tahun: ${filters.year}` : '', filters.search ? `Cari: ${filters.search}` : ''
+  ].filter(Boolean);
+  return { exportedAt: new Date().toISOString(), range: dateRange, filter: groups.join('; ') || 'Tidak ada filter tambahan', source: dataSource || 'unknown', dataUpdatedAt: lastMeta && lastMeta.ts ? new Date(lastMeta.ts).toISOString() : '' };
+}
+
 function buildExportCSV(rows) {
-  const parts = [EXPORT_COLS.map(c=>csvCell(c[0])).join(',')];
+  const meta = exportFilterMetadata();
+  const metaCols = [['Ekspor dibuat (UTC)', meta.exportedAt], ['Rentang tanggal filter', meta.range], ['Filter aktif', meta.filter], ['Sumber data', meta.source], ['Data diperbarui (UTC)', meta.dataUpdatedAt]];
+  const parts = [EXPORT_COLS.map(c=>csvCell(c[0])).concat(metaCols.map(c=>csvCell(c[0]))).join(',')];
   for (let i = 0; i < rows.length; i++) {
     const d = rows[i], line = new Array(EXPORT_COLS.length);
     for (let j = 0; j < EXPORT_COLS.length; j++) line[j] = csvCell(EXPORT_COLS[j][1](d));
-    parts.push(line.join(','));
+    parts.push(line.concat(metaCols.map(c=>csvCell(c[1]))).join(','));
   }
   return parts.join('\r\n');
 }
@@ -6665,6 +6769,20 @@ function showToast(message, type = 'info', ms = 6000, opts) {
   setTimeout(()=>{ if (el.dataset.hover === '1') return; el.style.opacity = '0'; setTimeout(()=> el.remove(), 350); }, sisaMs);
 }
 
+function setSourceHealth(name, state) {
+  if (!sourceHealth[name]) return;
+  sourceHealth[name] = { state, checkedAt: Date.now() };
+  const el = $('#lastSync');
+  const labels = { ready: 'siap', cache: 'cache', pending: 'menunggu', unavailable: 'tidak tersedia', unknown: 'belum diperiksa' };
+  const available = ['dates','exact','index'].filter(key => ['ready','cache'].includes(sourceHealth[key].state)).length;
+  const overlayLabel = $('#overlayHealth');
+  if (overlayLabel) {
+    overlayLabel.textContent = `${available}/3 data pendukung`;
+    overlayLabel.title = `Pemetaan tanggal: ${labels[sourceHealth.dates.state]}; Operating Time eksak: ${labels[sourceHealth.exact.state]}; Index Solar: ${labels[sourceHealth.index.state]}.`;
+  }
+  if (el) el.title = `Status sumber: utama ${labels[sourceHealth.main.state]}; tanggal ${labels[sourceHealth.dates.state]}; Operating Time eksak ${labels[sourceHealth.exact.state]}; Index Solar ${labels[sourceHealth.index.state]}.`;
+}
+
 function setSyncLabel(ts, fromCache) {
   const el = $('#lastSync'); if (!el) return;
   const jam = new Date(ts).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
@@ -6697,7 +6815,8 @@ function setSyncLabel(ts, fromCache) {
     ? ' • s.d. ' + rawDataMaxDate.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/\./g, '')
     : '';
   el.textContent = `Sync ${jam} • ${formatInt(rawData.length)} records${tgl} • ${src}`;
-  el.title = `Terakhir ambil data: ${new Date(ts).toLocaleString('id-ID')}`;
+    const label = name => { const x = sourceHealth[name]; return `${x.state}${x.checkedAt ? ` (${new Date(x.checkedAt).toLocaleTimeString('id-ID', {hour:'2-digit',minute:'2-digit'})})` : ''}`; };
+  el.title = `Terakhir ambil data: ${new Date(ts).toLocaleString('id-ID')}\nSumber: utama ${label('main')}; tanggal ${label('dates')}; Operating Time ${label('exact')}; Index Solar ${label('index')}.`;
 }
 
 // v1.15.0 — samakan rentang tanggal dengan ujung data live (paling awal s.d.
@@ -6769,6 +6888,10 @@ function applyPayload(payload, { fromCache = false } = {}) {
   _dqSetelahParse(fromCache, _awal);
   if (!filtersUIReady) { initFiltersUI(); initTabNav(); filtersUIReady = true; }
   else refreshFilterOptions();
+  setSourceHealth('main', fromCache ? 'cache' : 'ready');
+  setSourceHealth('dates', payload.dates ? (fromCache ? 'cache' : 'ready') : 'unavailable');
+  setSourceHealth('exact', payload.exact ? (fromCache ? 'cache' : 'ready') : 'unavailable');
+  setSourceHealth('index', payload.index ? (fromCache ? 'cache' : 'ready') : 'unavailable');
   lastMeta = { sig: payload.sig, ts: payload.ts, rows: rows.length, probe: payload.probe || null, fullTs: payload.ts };
   writeMeta(lastMeta);
   _ikutiRentangLive();   // v1.15.0: default selalu awal–akhir data live; pilihan manual tak tersentuh
@@ -6822,6 +6945,7 @@ async function loadData(opts = {}) {
           _pendingProbe = probe;
           if (dataSource === 'live' && meta && meta.probe === probe && (Date.now() - (meta.fullTs || 0)) < FULL_REFRESH_MS) {
             // Probe hanya memeriksa sebagian data; jangan tampilkan sebagai unduhan penuh baru.
+            setSourceHealth('main', 'ready');
             setSyncLabel(meta.fullTs || meta.ts, false);
             syncFailures = 0;   // probe berhasil = endpoint reachable
             console.debug('[sync] probe utama sama — unduhan penuh dilewati');
@@ -6897,11 +7021,15 @@ async function loadData(opts = {}) {
         });
       }
     }
+    setSourceHealth('main', 'ready');
     syncFailures = 0;
     if (backgroundOverlays) {
       // Index Solar dirender begitu siap, tanpa menunggu overlay tanggal/angka.
+      setSourceHealth('dates', 'pending'); setSourceHealth('exact', 'pending'); setSourceHealth('index', 'pending');
       Promise.resolve(backgroundOverlays.index).then((indexCsv) => {
-        if (!indexCsv || loadGeneration !== spreadsheetLoadGeneration) return;
+        if (loadGeneration !== spreadsheetLoadGeneration) return;
+        setSourceHealth('index', indexCsv ? 'ready' : 'unavailable');
+        if (!indexCsv) return;
         cachePut(INDEX_URL, indexCsv);
         latestOverlays.index = indexCsv;
         try {
@@ -6918,7 +7046,10 @@ async function loadData(opts = {}) {
       // Overlay tanggal dan Operating Time bisa mahal. Terapkan setelah dua-duanya
       // selesai supaya dataset hanya diparse ulang sekali, dan abaikan hasil sync lama.
       Promise.all([backgroundOverlays.dates, backgroundOverlays.exact]).then(([dates, exact]) => {
-        if (loadGeneration !== spreadsheetLoadGeneration || (!dates && !exact) || !backgroundCsv) return;
+        if (loadGeneration !== spreadsheetLoadGeneration) return;
+        setSourceHealth('dates', dates ? 'ready' : 'unavailable');
+        setSourceHealth('exact', exact ? 'ready' : 'unavailable');
+        if ((!dates && !exact) || !backgroundCsv) return;
         if (dates) cachePut(datesUrlFor(dateLetter()), dates);
         if (exact) cachePut(EXACT_URL, exact);
         latestOverlays.dates = dates || latestOverlays.dates;
